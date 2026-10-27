@@ -1,0 +1,71 @@
+@*
+    Hora escribible: acepta 10:30, 10.30, 1030, 930 o 10 (= 10:00). Si no se entiende, marca el error y no cambia el valor.
+    Mismo binding que MudTimePicker: @bind-Time con TimeSpan?.
+*@
+<MudTextField T="string" Value="_texto" ValueChanged="Escribio" Label="@Label" HelperText="@HelperText" Placeholder="HH:mm"
+              Variant="@Variant" Margin="@Margin" Style="@Style" ReadOnly="@ReadOnly" Disabled="@Disabled" Required="@Required"
+              Error="@(_error is not null)" ErrorText="@_error" Clearable="@(Clearable && !ReadOnly)" MaxLength="5"
+              Adornment="Adornment.End" AdornmentIcon="@Icons.Material.Outlined.Schedule" />
+
+@code {
+    [Parameter] public TimeSpan? Time { get; set; }
+    [Parameter] public EventCallback<TimeSpan?> TimeChanged { get; set; }
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public string? HelperText { get; set; }
+    [Parameter] public Variant Variant { get; set; } = Variant.Outlined;
+    [Parameter] public Margin Margin { get; set; } = Margin.None;
+    [Parameter] public string? Style { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool Required { get; set; }
+    [Parameter] public bool Clearable { get; set; } = true;
+
+    private string? _texto;
+    private string? _error;
+    private TimeSpan? _ultimo;
+    private bool _primera = true;
+
+    protected override void OnParametersSet()
+    {
+        if (!_primera && Time == _ultimo) return;
+        _primera = false;
+        _ultimo = Time;
+        _texto = Time is { } t ? $"{t.Hours:00}:{t.Minutes:00}" : null;
+        _error = null;
+    }
+
+    private async Task Escribio(string? texto)
+    {
+        _texto = texto;
+        if (string.IsNullOrWhiteSpace(texto))
+        {
+            _error = null;
+            await Avisar(null);
+            return;
+        }
+        if (Leer(texto) is not { } hora)
+        {
+            _error = "Hora no válida (ej. 10:30)";
+            return;
+        }
+        _error = null;
+        _texto = $"{hora.Hours:00}:{hora.Minutes:00}";
+        await Avisar(hora);
+    }
+
+    private async Task Avisar(TimeSpan? hora)
+    {
+        _ultimo = hora;
+        await TimeChanged.InvokeAsync(hora);
+    }
+
+    /// <summary>10:30 · 10.30 · 10,30 · 10 30 · 1030 · 930 · 10 · 10hs</summary>
+    public static TimeSpan? Leer(string texto)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(texto.Trim().ToLowerInvariant(), @"^(\d{1,2})(?:[:.,h ]?(\d{2}))?\s*(?:hs?)?$");
+        if (!m.Success) return null;
+        var h = int.Parse(m.Groups[1].Value);
+        var min = m.Groups[2].Success ? int.Parse(m.Groups[2].Value) : 0;
+        return h <= 23 && min <= 59 ? new TimeSpan(h, min, 0) : null;
+    }
+}

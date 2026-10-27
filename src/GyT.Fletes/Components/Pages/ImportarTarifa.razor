@@ -1,0 +1,179 @@
+@page "/tarifas/importar"
+@inject ImportadorTarifasService Importador
+@inject IFileDialogService Archivos
+@inject ISnackbar Snackbar
+@inject NavigationManager Nav
+
+<PageHeader Crumb="Tarifas" Titulo="Importar tarifa del mail"
+            Subtitulo="Formato del Excel: Origen | Destino | Precio. Los conceptos (Interno, estadías, tramos por km) van con el destino vacío." />
+
+@if (_error is not null)
+{
+    <div class="banner banner-error" role="alert"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span class="grow">@_error</span></div>
+}
+
+<section class="card pad" style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap">
+    <Combo TValue="string" @bind-Value="_lista" Label="Lista" Style="width: 230px" Disabled="@(_res is not null)"
+           Items="@(new[] { new ComboItem<string>("YPF", "YPF · viajes Normal"), new ComboItem<string>("GYT", "GYT · viajes Eventual") })" />
+    <MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_desde" Label="Rige desde" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" Style="width: 200px" Disabled="@(_res is not null)" />
+    @if (_res is null)
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.UploadFile" OnClick="Elegir" Disabled="_trabajando">
+            @(_trabajando ? "Leyendo…" : "Elegir archivo")
+        </MudButton>
+    }
+    else
+    {
+        <span class="muted"><strong style="color: var(--ink)">@_res.Archivo</strong> · @_res.NombreVigencia</span>
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="Reiniciar">Cambiar</MudButton>
+    }
+</section>
+
+@if (_res is not null)
+{
+    @if (_res.VigenciaExiste)
+    {
+        <div class="banner banner-warn"><MudIcon Icon="@Icons.Material.Outlined.Info" />
+            <span>Ya existe la vigencia @_res.NombreVigencia. Se reemplazan solo las rutas de la lista @_res.ListaCodigo y los conceptos que vengan en el archivo.</span></div>
+    }
+
+    <section class="grid4">
+        <Tile Numero="@_res.Rutas.Count.ToString()" Etiqueta="Rutas" Icono="@Icons.Material.Outlined.Directions" Tono="verde" />
+        <Tile Numero="@_res.Conceptos.Count.ToString()" Etiqueta="Conceptos" Icono="@Icons.Material.Outlined.LocalOffer" Tono="gris" />
+        <Tile Numero="@_res.FueraDeLoHabitual.ToString()" Etiqueta="@($"Fuera de lo habitual (mediana {(_res.Mediana is { } m ? Dinero.Pct(m) : "—")})")"
+              Icono="@Icons.Material.Outlined.WarningAmber" Tono="amb" />
+        <Tile Numero="@_res.LugaresNuevos.Count().ToString()" Etiqueta="Lugares nuevos" Icono="@Icons.Material.Outlined.Place" Tono="naranja" />
+    </section>
+
+    @if (_res.Errores.Count > 0)
+    {
+        <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" />
+            <div class="grow"><strong>Corregí el archivo y volvé a cargarlo:</strong><ul>@foreach (var e in _res.Errores.Take(10)) { <li>@e</li> }</ul></div></div>
+    }
+
+    @if (_res.ConceptosFaltantes.Count > 0)
+    {
+        <div class="banner banner-warn">
+            <MudIcon Icon="@Icons.Material.Outlined.WarningAmber" />
+            <div class="grow stack" style="gap: 8px">
+                <span>No vienen en el archivo: <strong>@string.Join(", ", _res.ConceptosFaltantes.Select(Etiqueta))</strong>.</span>
+                <div class="actions">
+                    <MudCheckBox T="bool" @bind-Value="_completar" Color="Color.Primary">Completar con @(_res.AnteriorNombre ?? "la vigencia anterior") +</MudCheckBox>
+                    <MudNumericField T="decimal" @bind-Value="_pctFaltantes" Variant="Variant.Outlined" Margin="Margin.Dense" Format="N2"
+                                     Adornment="Adornment.End" AdornmentText="%" Style="width: 120px" Disabled="!_completar" />
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (_res.RutasQueNoVienen.Count > 0)
+    {
+        <div class="banner banner-warn"><MudIcon Icon="@Icons.Material.Outlined.Info" />
+            <span><strong>@_res.RutasQueNoVienen.Count rutas</strong> de @_res.AnteriorNombre no vienen en el archivo y no van a tener precio en esta lista: @string.Join(" · ", _res.RutasQueNoVienen.Take(6))@(_res.RutasQueNoVienen.Count > 6 ? "…" : "")</span></div>
+    }
+
+    <section class="card">
+        <div class="card-head"><h2>Rutas · lista @_res.ListaCodigo</h2><span class="muted small">Comparado con @(_res.AnteriorNombre ?? "—")</span></div>
+        <MudTable T="FilaTarifa" Items="_res.Rutas" Elevation="0" Class="tabla" Hover="true" RowsPerPage="100">
+            <HeaderContent>
+                <MudTh>Fila</MudTh><MudTh>Ruta</MudTh><MudTh Class="right">Anterior</MudTh><MudTh Class="right">Nuevo</MudTh><MudTh Class="right">Variación</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd Class="num muted">@context.Fila</MudTd>
+                <MudTd>
+                    <span style="font-weight: 600; font-size: 13px">@context.Origen → @context.Destino</span>
+                    @if (context.LugarNuevo) { <span class="chip chip-eventual" style="margin-left: 6px">Lugar nuevo</span> }
+                </MudTd>
+                <MudTd Class="right num muted">@(context.AnteriorCent is { } a ? Dinero.Fmt(a) : "—")</MudTd>
+                <MudTd Class="right num" Style="font-weight: 700">@Dinero.Fmt(context.PrecioCent)</MudTd>
+                <MudTd Class="right">
+                    @if (context.VariacionPct is not { } pct) { <span class="chip chip-fix">Nueva</span> }
+                    else if (context.FueraDeLoHabitual) { <span class="chip chip-warn num"><MudIcon Icon="@Icons.Material.Outlined.WarningAmber" />@Dinero.Pct(pct)</span> }
+                    else { <span class="num" style="font-size: 13px; font-weight: 700; color: var(--verde)">@Dinero.Pct(pct)</span> }
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent><span class="muted">El archivo no trae rutas (solo conceptos).</span></NoRecordsContent>
+        </MudTable>
+    </section>
+
+    @if (_res.Conceptos.Count > 0)
+    {
+        <section class="card">
+            <div class="card-head"><h2>Conceptos</h2></div>
+            <MudTable T="FilaConcepto" Items="_res.Conceptos" Elevation="0" Class="tabla">
+                <HeaderContent><MudTh>Etiqueta en el archivo</MudTh><MudTh Class="right">Anterior</MudTh><MudTh Class="right">Nuevo</MudTh></HeaderContent>
+                <RowTemplate>
+                    <MudTd>@context.Etiqueta</MudTd>
+                    <MudTd Class="right num muted">@(context.AnteriorCent is { } a ? Dinero.Fmt(a) : "—")</MudTd>
+                    <MudTd Class="right num" Style="font-weight: 700">@Dinero.Fmt(context.PrecioCent)</MudTd>
+                </RowTemplate>
+            </MudTable>
+        </section>
+    }
+
+    <div class="card pad" style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap">
+        <span class="muted">Al confirmar, los viajes pendientes se recalculan con la tarifa que corresponda a su fecha.</span>
+        <div class="actions">
+            <MudButton Variant="Variant.Outlined" OnClick="Reiniciar">Cancelar</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Check" OnClick="Confirmar"
+                       Disabled="@(_trabajando || _res.Errores.Count > 0 || (_res.ConceptosFaltantes.Count > 0 && !_completar))">
+                Confirmar @_res.NombreVigencia · @_res.ListaCodigo
+            </MudButton>
+        </div>
+    </div>
+}
+
+@code {
+    private string _lista = "YPF";
+    private DateTime? _desde = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private ResultadoImportTarifa? _res;
+    private string? _error;
+    private bool _trabajando, _completar = true;
+    private decimal _pctFaltantes;
+
+    private static string Etiqueta(string tipo) => tipo switch
+    {
+        TiposConcepto.Interno => "Interno",
+        TiposConcepto.EstadiaCile => "Estadía CILE",
+        TiposConcepto.EstadiaDevolucion => "Estadía devolución",
+        TiposConcepto.Estadia14 => "Estadía 14 hs",
+        TiposConcepto.TramoKm => "Tramos por km",
+        _ => tipo
+    };
+
+    private async Task Elegir()
+    {
+        _error = null;
+        if (_desde is null) { _error = "Elegí desde qué fecha rige la tarifa."; return; }
+        var ruta = Archivos.AbrirExcel("Elegí el Excel de tarifas");
+        if (ruta is null) return;
+        _trabajando = true;
+        try
+        {
+            _res = await Importador.AnalizarAsync(ruta, _lista, DateOnly.FromDateTime(_desde.Value));
+            _pctFaltantes = (decimal)Math.Round(_res.Mediana ?? 0, 2);
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _trabajando = false; }
+    }
+
+    private void Reiniciar()
+    {
+        _res = null;
+        _error = null;
+    }
+
+    private async Task Confirmar()
+    {
+        if (_res is null) return;
+        _trabajando = true;
+        try
+        {
+            await Importador.ConfirmarAsync(_res, _completar, _pctFaltantes);
+            Snackbar.Add($"Tarifa {_res.NombreVigencia} ({_res.ListaCodigo}) cargada. Pendientes recalculados.", Severity.Success);
+            Nav.NavigateTo("tarifas");
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _trabajando = false; }
+    }
+}

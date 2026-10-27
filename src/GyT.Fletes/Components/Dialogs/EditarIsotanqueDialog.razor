@@ -1,0 +1,163 @@
+@inject IsotanquesService Isotanques
+@inject MaestrosService Maestros
+@inject ViajesService Viajes
+@inject IDialogService Dialogos
+
+<MudDialog>
+    <DialogContent>
+        @if (_c is null)
+        {
+            <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+        }
+        else
+        {
+            <div class="stack" style="padding-top: 4px">
+                <span class="muted small">Para corregir errores de tipeo. Los cambios se copian a sus cartas y viajes en Pendientes, que se recalculan.</span>
+
+                <h3 class="seccion">Pedido</h3>
+                <MudGrid Spacing="2">
+                    <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_c.Isotanque" Label="Isotanque" Variant="Variant.Outlined" Required="true" /></MudItem>
+                    <MudItem xs="12" sm="8">
+                        <Combo TValue="int" @bind-Value="_c.AditivoId" Label="Producto" Items="@(_aditivos.Select(a => new ComboItem<int>(a.Id, a.Nombre)))" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4"><FechaInput @bind-Fecha="FechaPedido" Label="Fecha pedido" ReadOnly="_retiroLiquidado" /></MudItem>
+                    <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_c.CodigoYpf" Label="Código YPF" Variant="Variant.Outlined" /></MudItem>
+                    <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_c.Interno" Label="CILE Nº" Variant="Variant.Outlined" /></MudItem>
+                </MudGrid>
+
+                @if (_c.CartaPorteRetiro is not null)
+                {
+                    <h3 class="seccion">Carta de retiro</h3>
+                    @if (_retiroLiquidado)
+                    {
+                        <div class="banner banner-warn"><MudIcon Icon="@Icons.Material.Outlined.Lock" /><span>Ya está liquidada: estos datos no se pueden cambiar.</span></div>
+                    }
+                    <MudGrid Spacing="2">
+                        <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_c.CartaPorteRetiro" Label="Nº carta de retiro" Variant="Variant.Outlined" ReadOnly="_retiroLiquidado" /></MudItem>
+                        <MudItem xs="12" sm="4"><FechaInput @bind-Fecha="_c.FechaRetiro" Label="Fecha de retiro" ReadOnly="_retiroLiquidado" /></MudItem>
+                        <MudItem xs="12" sm="4">
+                            <Combo TValue="int?" @bind-Value="_c.PlantaId" Label="Planta" ReadOnly="_retiroLiquidado"
+                                   Items="@(_lugares.Where(l => l.EsPlantaDescarga).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
+                        </MudItem>
+                        <MudItem xs="12" sm="4">
+                            <Combo TValue="int?" @bind-Value="_c.LugarRetiroId" Label="Retira en" ReadOnly="_retiroLiquidado"
+                                   Items="@(_lugares.Where(l => !l.EsPlantaDescarga).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
+                        </MudItem>
+                        @if (_c.FechaLlegadaPlaya is not null)
+                        {
+                            <MudItem xs="12" sm="4"><FechaInput @bind-Fecha="_c.FechaLlegadaPlaya" Label="Llegó lleno a la playa" ReadOnly="_retiroLiquidado" /></MudItem>
+                        }
+                        @if (_c.FechaIngresoPlanta is not null)
+                        {
+                            <MudItem xs="12" sm="4"><FechaInput @bind-Fecha="_c.FechaIngresoPlanta" Label="Entró a YPF" HelperText="Fecha de carga de la carta" ReadOnly="_retiroLiquidado" /></MudItem>
+                        }
+                        @if (_c.FechaSalidaVacio is not null)
+                        {
+                            <MudItem xs="12" sm="4"><FechaInput @bind-Fecha="_c.FechaSalidaVacio" Label="Salió vacío de YPF" ReadOnly="@(_retiroLiquidado || _devolucionLiquidada)" /></MudItem>
+                            <MudItem xs="12" sm="4">
+                                <HoraInput Time="@_c.HoraSalidaVacio?.ToTimeSpan()" TimeChanged="@(t => _c.HoraSalidaVacio = t is { } x ? TimeOnly.FromTimeSpan(x) : null)"
+                                           Label="Hora salida vacío" HelperText="Desde las 14:01 suma estadía de 14 hs" ReadOnly="_retiroLiquidado" Clearable="false" />
+                            </MudItem>
+                        }
+                    </MudGrid>
+                }
+
+                @if (_c.FechaSolicitudDevolucion is not null || _c.CartaPorteDevolucion is not null)
+                {
+                    <h3 class="seccion">Devolución</h3>
+                    @if (_devolucionLiquidada)
+                    {
+                        <div class="banner banner-warn"><MudIcon Icon="@Icons.Material.Outlined.Lock" /><span>Ya está liquidada: estos datos no se pueden cambiar.</span></div>
+                    }
+                    <MudGrid Spacing="2">
+                        @if (_c.FechaSolicitudDevolucion is not null)
+                        {
+                            <MudItem xs="12" sm="4"><FechaInput @bind-Fecha="_c.FechaSolicitudDevolucion" Label="Devolución pedida el" /></MudItem>
+                        }
+                        @if (_c.CartaPorteDevolucion is not null)
+                        {
+                            <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_c.CartaPorteDevolucion" Label="Nº carta de devolución" Variant="Variant.Outlined" ReadOnly="_devolucionLiquidada" /></MudItem>
+                            <MudItem xs="12" sm="4">
+                                <Combo TValue="int?" @bind-Value="_c.LugarDevolucionId" Label="Lugar de devolución" ReadOnly="_devolucionLiquidada"
+                                       Items="@(_lugares.Where(l => !l.EsPlantaDescarga).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
+                            </MudItem>
+                            <MudItem xs="12" sm="4"><FechaInput @bind-Fecha="_c.FechaDevolucionProgramada" Label="Fecha de devolución (programada)" ReadOnly="_devolucionLiquidada" /></MudItem>
+                        }
+                        @if (_c.FechaDevuelto is not null)
+                        {
+                            <MudItem xs="12" sm="4"><FechaInput @bind-Fecha="_c.FechaDevuelto" Label="Devuelto el" HelperText="Fecha de carga de la devolución" ReadOnly="_devolucionLiquidada" /></MudItem>
+                        }
+                        @if (_c.FechaSalidaVacio is not null)
+                        {
+                            <MudItem xs="12" sm="4">
+                                <MudTextField T="string" @bind-Value="_c.ReporteLavadero" Label="Nº reporte de lavadero" Variant="Variant.Outlined"
+                                              HelperText="Se puede cambiar aunque esté liquidada" />
+                            </MudItem>
+                            <MudItem xs="12" sm="4" Style="display: flex; align-items: center">
+                                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.PhotoCamera" OnClick="Fotos">Foto del reporte</MudButton>
+                            </MudItem>
+                        }
+                    </MudGrid>
+                }
+
+                <MudTextField T="string" @bind-Value="_c.Observaciones" Label="Observaciones" Variant="Variant.Outlined" Lines="2" />
+
+                @if (_error is not null)
+                {
+                    <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_error</span></div>
+                }
+            </div>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialogo.Cancel())">Cancelar</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_c is null || _guardando)" OnClick="Guardar">Guardar cambios</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    [Parameter] public IsotanqueCiclo Ciclo { get; set; } = default!;
+
+    private IsotanqueCiclo? _c;
+    private List<Aditivo> _aditivos = [];
+    private List<Lugar> _lugares = [];
+    private bool _retiroLiquidado, _devolucionLiquidada, _guardando;
+    private string? _error;
+
+    // FechaPedido no es nullable en la entidad: puente para el componente de fecha.
+    private DateOnly? FechaPedido
+    {
+        get => _c?.FechaPedido;
+        set { if (_c is not null && value is { } f) _c.FechaPedido = f; }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _aditivos = await Maestros.AditivosAsync();
+        _lugares = await Maestros.LugaresAsync();
+        if (Ciclo.ViajeRetiroId is { } r) _retiroLiquidado = (await Viajes.ObtenerAsync(r))?.LiquidacionId is not null;
+        if (Ciclo.ViajeDevolucionId is { } d) _devolucionLiquidada = (await Viajes.ObtenerAsync(d))?.LiquidacionId is not null;
+        _c = AbmCampo.Clonar(Ciclo);
+    }
+
+    private async Task Fotos()
+    {
+        var p = new DialogParameters<FotosLavaderoDialog> { { x => x.Ciclo, Ciclo } };
+        await Dialogos.ShowAsync<FotosLavaderoDialog>($"Reporte de lavadero · {Ciclo.Isotanque}", p,
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+    }
+
+    private async Task Guardar()
+    {
+        _error = null;
+        _guardando = true;
+        try
+        {
+            await Isotanques.CorregirAsync(_c!);
+            Dialogo.Close(DialogResult.Ok(true));
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _guardando = false; }
+    }
+}

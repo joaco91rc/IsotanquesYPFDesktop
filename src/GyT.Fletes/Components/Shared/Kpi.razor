@@ -1,0 +1,17 @@
+<div class="card kpi">
+    <div class="kpi-top">
+        <span class="kpi-label">@Etiqueta</span>
+        <span class="kpi-icon tone-@Tono"><MudIcon Icon="@Icono" Size="Size.Small" /></span>
+    </div>
+    <span class="kpi-value">@Valor</span>
+    @if (Detalle is not null) { <span class="kpi-sub">@Detalle</span> }
+</div>
+
+@code {
+    [Parameter] public string Etiqueta { get; set; } = "";
+    [Parameter] public string Valor { get; set; } = "";
+    [Parameter] public string? Detalle { get; set; }
+    [Parameter] public string Icono { get; set; } = Icons.Material.Outlined.Info;
+    /// <summary>rojo · naranja · amb · verde · gris</summary>
+    [Parameter] public string Tono { get; set; } = "rojo";
+}

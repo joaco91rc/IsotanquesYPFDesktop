@@ -1,0 +1,11 @@
+<div class="card tile">
+    <span class="tile-icon tone-@Tono"><MudIcon Icon="@Icono" /></span>
+    <div><span class="tile-n">@Numero</span><span class="tile-l">@Etiqueta</span></div>
+</div>
+
+@code {
+    [Parameter] public string Numero { get; set; } = "";
+    [Parameter] public string Etiqueta { get; set; } = "";
+    [Parameter] public string Icono { get; set; } = Icons.Material.Outlined.Info;
+    [Parameter] public string Tono { get; set; } = "gris";
+}

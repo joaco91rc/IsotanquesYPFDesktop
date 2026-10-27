@@ -1,0 +1,72 @@
+@typeparam TItem where TItem : class, new()
+
+<MudDialog>
+    <DialogContent>
+        <div class="stack" style="padding-top: 4px">
+            @foreach (var c in Campos)
+            {
+                var campo = c;
+                if (campo.EsBool)
+                {
+                    <MudSwitch T="bool" Value="@((bool)(campo.Prop.GetValue(Item) ?? false))"
+                               ValueChanged="@(v => campo.Prop.SetValue(Item, v))"
+                               Label="@campo.Meta.Etiqueta" Color="Color.Primary" />
+                }
+                else if (campo.Opciones.Length > 0)
+                {
+                    <Combo TValue="string" Value="@(campo.Prop.GetValue(Item) as string)"
+                           ValueChanged="@(v => campo.Prop.SetValue(Item, v))"
+                           Label="@campo.Meta.Etiqueta" HelperText="@campo.Meta.Ayuda"
+                           Items="@(campo.Opciones.Select(o => new ComboItem<string>(o, o)))" />
+                }
+                else
+                {
+                    <MudTextField T="string" Value="@(campo.Prop.GetValue(Item) as string)"
+                                  ValueChanged="@(v => campo.Prop.SetValue(Item, campo.Meta.Mayusculas ? v?.ToUpperInvariant() : v))"
+                                  Label="@campo.Meta.Etiqueta" HelperText="@campo.Meta.Ayuda" Required="@campo.Meta.Requerido"
+                                  Variant="Variant.Outlined" Immediate="true" />
+                }
+            }
+            @if (_error is not null)
+            {
+                <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_error</span></div>
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialogo.Cancel())">Cancelar</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_guardando" OnClick="GuardarAsync">Guardar</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    [Parameter] public TItem Item { get; set; } = default!;
+    [Parameter] public List<AbmCampo> Campos { get; set; } = [];
+    [Parameter] public Func<TItem, Task> Guardar { get; set; } = default!;
+
+    private string? _error;
+    private bool _guardando;
+
+    private async Task GuardarAsync()
+    {
+        _error = null;
+        foreach (var c in Campos.Where(c => c.Meta.Requerido && !c.EsBool))
+            if (string.IsNullOrWhiteSpace(c.Prop.GetValue(Item) as string))
+            {
+                _error = $"Completá {c.Meta.Etiqueta.ToLowerInvariant()}.";
+                return;
+            }
+        _guardando = true;
+        try
+        {
+            await Guardar(Item);
+            Dialogo.Close(DialogResult.Ok(Item));
+        }
+        catch (Exception ex)
+        {
+            _error = Errores.Mensaje(ex);
+        }
+        finally { _guardando = false; }
+    }
+}

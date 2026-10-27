@@ -1,0 +1,95 @@
+@page "/"
+@layout LoginLayout
+@inject AuthService Auth
+@inject AppSettings Settings
+@inject NavigationManager Nav
+@inject IDialogService Dialogos
+
+<div class="login">
+    <section class="login-brand" aria-label="G&T Logística">
+        <img src="img/logoGYT.png" alt="G&amp;T Logística S.A." class="login-logo" />
+        <div>
+            <div class="login-stripe" aria-hidden="true"><span></span><span></span><span></span></div>
+            <h1>Liquidación<br />de Fletes</h1>
+            <p style="margin-top: 18px">Viajes, tarifas y liquidaciones para YPF en un solo lugar.</p>
+        </div>
+        <span style="font-size: 13px; color: #9A9B9E">Desarrollado por Royal Tech</span>
+    </section>
+
+    <section class="login-form-wrap" aria-label="Ingreso">
+        <form class="card login-form" @onsubmit="Ingresar" @onsubmit:preventDefault="true">
+            <div>
+                <h2>Ingresar</h2>
+                <p class="muted" style="margin: 6px 0 0">Usá tu usuario y contraseña.</p>
+            </div>
+            <MudTextField @ref="_campoUsuario" T="string" @bind-Value="_usuario" Label="Usuario" Variant="Variant.Outlined" />
+            <MudTextField @ref="_campoPassword" T="string" @bind-Value="_password" Label="Contraseña" Variant="Variant.Outlined"
+                          InputType="@(_ver ? InputType.Text : InputType.Password)"
+                          Adornment="Adornment.End" AdornmentIcon="@(_ver ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
+                          OnAdornmentClick="@(() => _ver = !_ver)" AdornmentAriaLabel="Mostrar u ocultar contraseña" />
+            @if (_error is not null)
+            {
+                <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_error</span></div>
+            }
+            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Size="Size.Large"
+                       FullWidth="true" Disabled="_ingresando" EndIcon="@Icons.Material.Outlined.ArrowForward">Ingresar</MudButton>
+            <p class="muted small" style="margin: 0; text-align: center">Después de 5 intentos fallidos se bloquea 5 minutos.</p>
+        </form>
+    </section>
+</div>
+
+@code {
+    private string _usuario = "";
+    private string _password = "";
+    private string? _error;
+    private bool _ver, _ingresando;
+    private MudTextField<string>? _campoUsuario, _campoPassword;
+
+    /// <summary>
+    /// Cursor listo para escribir: en la contraseña si ya se recuerda el usuario, si no en el usuario.
+    /// Se reintenta unos instantes porque al arrancar la app el navegador interno tarda en tomar el foco.
+    /// </summary>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        var campo = string.IsNullOrEmpty(_usuario) ? _campoUsuario : _campoPassword;
+        if (campo is null) return;
+        foreach (var espera in new[] { 0, 150, 400 })
+        {
+            await Task.Delay(espera);
+            try { await campo.FocusAsync(); } catch { /* la página todavía no estaba lista */ }
+        }
+    }
+
+    /// <summary>Si la contraseña es incorrecta se borra y el cursor vuelve ahí para reintentar.</summary>
+    private async Task VolverAPassword()
+    {
+        await Task.Yield();
+        if (_campoPassword is not null) await _campoPassword.FocusAsync();
+    }
+
+    protected override void OnInitialized()
+    {
+        if (Auth.Autenticado) Nav.NavigateTo("pendientes", replace: true);
+        _usuario = Settings.UltimoUsuario ?? "";
+    }
+
+    private async Task Ingresar()
+    {
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_usuario) || string.IsNullOrEmpty(_password)) { _error = "Completá usuario y contraseña."; return; }
+        _ingresando = true;
+        var r = await Auth.IngresarAsync(_usuario, _password);
+        _ingresando = false;
+        if (!r.Ok) { _error = r.Error; _password = ""; StateHasChanged(); await VolverAPassword(); return; }
+
+        if (r.DebeCambiarPassword)
+        {
+            var p = new DialogParameters<CambiarPasswordDialog> { { x => x.Obligatorio, true } };
+            var dlg = await Dialogos.ShowAsync<CambiarPasswordDialog>("Cambiar contraseña", p,
+                new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseButton = false, CloseOnEscapeKey = false });
+            await dlg.Result;
+        }
+        Nav.NavigateTo("pendientes", replace: true);
+    }
+}

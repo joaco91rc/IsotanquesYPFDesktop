@@ -1,0 +1,119 @@
+@page "/liquidaciones"
+@inject LiquidacionService Liquidaciones
+@inject ExportYpfService Export
+@inject IFileDialogService Archivos
+@inject IDialogService Dialogos
+@inject ISnackbar Snackbar
+
+<PageHeader Crumb="Liquidaciones" Titulo="Liquidaciones"
+            Subtitulo="Mientras no esté enviada a YPF podés sacar viajes sueltos (vuelven a Pendientes) o anularla entera.">
+    <Acciones>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" Href="liquidacion/nueva">Nueva liquidación</MudButton>
+    </Acciones>
+</PageHeader>
+
+<section class="card">
+    <MudTable T="LiquidacionListado" Items="_lista" Hover="true" Elevation="0" Class="tabla" Loading="_lista is null">
+        <HeaderContent>
+            <MudTh>Nº</MudTh><MudTh>Fecha</MudTh><MudTh>O/C</MudTh><MudTh Class="right">Viajes</MudTh>
+            <MudTh Class="right">Total con IVA</MudTh><MudTh>Estado</MudTh><MudTh Class="right">Acciones</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd><span class="num" style="font-weight: 800">@context.Numero</span></MudTd>
+            <MudTd><span class="num">@context.Fecha.ToString("dd/MM/yyyy HH:mm")</span></MudTd>
+            <MudTd><span style="font-family: var(--mono)">@(context.OC ?? "—")</span></MudTd>
+            <MudTd Class="right num">@context.Viajes</MudTd>
+            <MudTd Class="right num" Style="font-weight: 700">@Dinero.FmtOGuion(context.TotalConIvaCent)</MudTd>
+            <MudTd>
+                @switch (context.Estado)
+                {
+                    case EstadosLiquidacion.Enviada:
+                        <span class="chip chip-ok"><MudIcon Icon="@Icons.Material.Outlined.Send" />Enviada</span>
+                        break;
+                    case EstadosLiquidacion.Anulada:
+                        <span class="chip chip-skip"><MudIcon Icon="@Icons.Material.Outlined.Block" />Anulada</span>
+                        break;
+                    default:
+                        <span class="chip chip-eventual">Generada</span>
+                        break;
+                }
+            </MudTd>
+            <MudTd Class="right">
+                @if (context.Estado != EstadosLiquidacion.Anulada)
+                {
+                    <MudTooltip Text="@(context.Estado == EstadosLiquidacion.Generada ? "Ver viajes / sacar alguno" : "Ver viajes")">
+                        <MudIconButton Icon="@Icons.Material.Outlined.FormatListBulleted" aria-label="Ver viajes" OnClick="@(() => VerViajes(context))" />
+                    </MudTooltip>
+                    <MudTooltip Text="Exportar Excel para YPF">
+                        <MudIconButton Icon="@Icons.Material.Outlined.Download" aria-label="Exportar" OnClick="@(() => Exportar(context))" />
+                    </MudTooltip>
+                }
+                @if (context.Estado == EstadosLiquidacion.Generada)
+                {
+                    <MudTooltip Text="Marcar como enviada a YPF">
+                        <MudIconButton Icon="@Icons.Material.Outlined.Send" aria-label="Marcar enviada" OnClick="@(() => MarcarEnviada(context))" />
+                    </MudTooltip>
+                    <MudTooltip Text="Anular (los viajes vuelven a pendientes)">
+                        <MudIconButton Icon="@Icons.Material.Outlined.Undo" Color="Color.Error" aria-label="Anular" OnClick="@(() => Anular(context))" />
+                    </MudTooltip>
+                }
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent><span class="muted">Todavía no hay liquidaciones. <a href="liquidacion/nueva">Generá la primera</a>.</span></NoRecordsContent>
+    </MudTable>
+</section>
+
+@code {
+    private List<LiquidacionListado>? _lista;
+
+    protected override async Task OnInitializedAsync() => _lista = await Liquidaciones.ListarAsync();
+
+    private async Task Exportar(LiquidacionListado l)
+    {
+        var ruta = Archivos.GuardarExcel("Exportar liquidación", $"Liquidacion_{l.Numero:000}_GyT_{l.Fecha:yyyy-MM}.xlsx");
+        if (ruta is null) return;
+        Export.Exportar(await Liquidaciones.DatosAsync(l.Id), ruta);
+        Archivos.AbrirArchivo(ruta);
+    }
+
+    private async Task VerViajes(LiquidacionListado l)
+    {
+        var p = new DialogParameters<LiquidacionViajesDialog>
+        {
+            { x => x.LiquidacionId, l.Id },
+            { x => x.Editable, l.Estado == EstadosLiquidacion.Generada }
+        };
+        var dlg = await Dialogos.ShowAsync<LiquidacionViajesDialog>($"Liquidación Nº {l.Numero}", p,
+            new DialogOptions { MaxWidth = MaxWidth.Large, FullWidth = true });
+        var r = await dlg.Result;
+        if (r is { Canceled: false }) _lista = await Liquidaciones.ListarAsync();
+    }
+
+    private async Task MarcarEnviada(LiquidacionListado l)
+    {
+        var ok = await Dialogos.ShowMessageBox("Marcar como enviada",
+            $"La liquidación Nº {l.Numero} queda cerrada: ya no se va a poder anular.", yesText: "Marcar enviada", cancelText: "Cancelar");
+        if (ok != true) return;
+        await Ejecutar(() => Liquidaciones.MarcarEnviadaAsync(l.Id), "Liquidación marcada como enviada.");
+    }
+
+    private async Task Anular(LiquidacionListado l)
+    {
+        var ok = await Dialogos.ShowMessageBox("Anular liquidación",
+            $"Los {l.Viajes} viajes de la liquidación Nº {l.Numero} vuelven a pendientes y se recalculan con la tarifa de su fecha.",
+            yesText: "Anular", cancelText: "Cancelar");
+        if (ok != true) return;
+        await Ejecutar(() => Liquidaciones.AnularAsync(l.Id), "Liquidación anulada. Los viajes volvieron a pendientes.");
+    }
+
+    private async Task Ejecutar(Func<Task> accion, string mensaje)
+    {
+        try
+        {
+            await accion();
+            Snackbar.Add(mensaje, Severity.Success);
+            _lista = await Liquidaciones.ListarAsync();
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+}

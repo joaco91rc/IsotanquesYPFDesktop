@@ -1,0 +1,41 @@
+@inject TarifaService Tarifas
+
+<MudDialog>
+    <DialogContent>
+        <div class="stack">
+            <p class="muted" style="margin: 0">Copia la vigencia anterior completa (rutas de YPF y GYT, estadías, Interno y tramos por km) y le aplica el porcentaje.</p>
+            <MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_desde" Label="Rige desde" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" />
+            <MudNumericField T="decimal" @bind-Value="_pct" Label="Aumento (%)" Variant="Variant.Outlined" Step="0.5m" Format="N2"
+                             Adornment="Adornment.End" AdornmentText="%" />
+            @if (_error is not null)
+            {
+                <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_error</span></div>
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialogo.Cancel())">Cancelar</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_guardando" OnClick="Crear">Crear vigencia</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    private DateTime? _desde = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private decimal _pct = 10;
+    private string? _error;
+    private bool _guardando;
+
+    private async Task Crear()
+    {
+        if (_desde is null) { _error = "Elegí la fecha desde la que rige."; return; }
+        _guardando = true;
+        try
+        {
+            var v = await Tarifas.CrearPorPorcentajeAsync(DateOnly.FromDateTime(_desde.Value), _pct);
+            Dialogo.Close(DialogResult.Ok(v.Id));
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _guardando = false; }
+    }
+}

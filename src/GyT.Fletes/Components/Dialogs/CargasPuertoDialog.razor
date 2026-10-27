@@ -1,0 +1,82 @@
+@inject CargasPuertoService Cargas
+@inject MaestrosService Maestros
+
+<MudDialog>
+    <DialogContent>
+        <div class="stack" style="padding-top: 4px">
+            <span class="muted small">
+                Cargas que salen del puerto hacia Exologística. No llevan carta de porte: quedan "a completar" en Pendientes ›
+                Abastecimiento y, cuando se hace el viaje, se cargan semi, tractor y chofer.
+            </span>
+
+            @if (Res.Terminales.Count > 0)
+            {
+                <div class="card pad stack" style="gap: 10px">
+                    <strong class="small">Terminal → puerto de la app</strong>
+                    @foreach (var t in Res.Terminales.Keys.ToList())
+                    {
+                        var terminal = t;
+                        <div class="actions">
+                            <span style="min-width: 140px; font-weight: 600">@terminal</span>
+                            <Combo TValue="int?" Value="Res.Terminales[terminal]" ValueChanged="@(v => Res.Terminales[terminal] = v)"
+                                   Label="Puerto" Margin="Margin.Dense" Style="max-width: 260px"
+                                   Error="@(Res.Terminales[terminal] is null)" ErrorText="Elegí el puerto"
+                                   Items="@(_puertos.Select(p => new ComboItem<int?>(p.Id, p.Nombre)))" />
+                        </div>
+                    }
+                </div>
+            }
+
+            <MudTable T="FilaCargaPuerto" Items="Res.Filas" Dense="true" Elevation="0" Class="tabla" FixedHeader="true" Height="38vh">
+                <HeaderContent>
+                    <MudTh>Contenedor</MudTh><MudTh>Producto</MudTh><MudTh>CILE Nº</MudTh><MudTh>Remito DOXA</MudTh>
+                    <MudTh>Terminal</MudTh><MudTh>Salida de puerto</MudTh><MudTh>Estado</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd><span class="patente">@context.Carga.Contenedor</span></MudTd>
+                    <MudTd>@context.Carga.Producto</MudTd>
+                    <MudTd><span style="font-family: var(--mono); font-size: 12.5px">@context.Carga.InternoCile</span></MudTd>
+                    <MudTd Class="num">@context.Carga.RemitoDoxa</MudTd>
+                    <MudTd>@context.Carga.Terminal</MudTd>
+                    <MudTd Class="num">@(context.Carga.SalidaPuerto?.ToString("dd/MM/yyyy") ?? "—")</MudTd>
+                    <MudTd Class="wrap">
+                        @if (context.Omitida) { <span class="chip chip-skip">Ya cargada</span> }
+                        else { <span class="chip chip-ok">Nueva</span> }
+                        <span class="small muted" style="margin-left: 6px">@context.Detalle</span>
+                    </MudTd>
+                </RowTemplate>
+            </MudTable>
+
+            @if (_error is not null)
+            {
+                <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_error</span></div>
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialogo.Cancel())">Cancelar</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_guardando || Res.Nuevas == 0)" OnClick="Confirmar">
+            Cargar @Res.Nuevas @(Res.Nuevas == 1 ? "carga" : "cargas")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    [Parameter] public ResultadoCargasPuerto Res { get; set; } = default!;
+    private List<Lugar> _puertos = [];
+    private string? _error;
+    private bool _guardando;
+
+    protected override async Task OnInitializedAsync() =>
+        _puertos = (await Maestros.LugaresAsync(soloActivos: true)).Where(l => l.EsPuerto).ToList();
+
+    private async Task Confirmar()
+    {
+        _error = null;
+        _guardando = true;
+        try { Dialogo.Close(DialogResult.Ok(await Cargas.ConfirmarAsync(Res))); }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _guardando = false; }
+    }
+}

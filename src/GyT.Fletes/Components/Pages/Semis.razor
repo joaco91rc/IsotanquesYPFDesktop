@@ -1,0 +1,6 @@
+@page "/semis"
+@inject MaestrosService Maestros
+
+<AbmGenerico TItem="Semi" Titulo="Semis" Singular="semi"
+             Subtitulo="Las arañas YPF van como viaje Normal (lista YPF, sin estadía). Los propios y los de otros transportistas, Eventual."
+             Cargar="@(() => Maestros.SemisAsync())" Guardar="Maestros.GuardarSemiAsync" />

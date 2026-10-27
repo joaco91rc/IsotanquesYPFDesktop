@@ -1,0 +1,187 @@
+@page "/carta/{CicloId:int}/{Tipo}"
+@page "/cartas/imprimir"
+@inject CartaPorteService Cartas
+@inject ColaImpresionCartas Cola
+@inject AppSettings Settings
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+<PageHeader Crumb="Cartas de porte" Titulo="@Titulo" Subtitulo="@Subtitulo">
+    <Acciones>
+        <MudButton Variant="Variant.Outlined" Href="cartas">Ver todas las cartas</MudButton>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Article" Disabled="@(_cartas.Count == 0)" OnClick="@(() => Imprimir(prueba: true))">Prueba (1 hoja)</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Print" Disabled="@(_cartas.Count == 0 || Bloqueada)"
+                   OnClick="@(() => Imprimir(prueba: false))">
+            Imprimir @(_cartas.Count == 1 ? "" : $"{_cartas.Count} cartas · ")@Settings.CartaPorte.Copias copias@(_cartas.Count == 1 ? "" : " c/u")
+        </MudButton>
+    </Acciones>
+</PageHeader>
+
+@if (_error is not null)
+{
+    <div class="banner banner-error" role="alert"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span class="grow">@_error</span></div>
+}
+@foreach (var (bloquea, texto) in _avisos)
+{
+    <div class="banner @(bloquea ? "banner-error" : "banner-warn")" role="status">
+        <MudIcon Icon="@Icons.Material.Outlined.WarningAmber" /><span class="grow">@texto</span>
+    </div>
+}
+@if (_cartas.Count > 1)
+{
+    <div class="banner banner-ok" role="status">
+        <MudIcon Icon="@Icons.Material.Outlined.Info" />
+        <span class="grow">Se imprimen en orden de número (@_cartas[0].Numero a @_cartas[^1].Numero), @Settings.CartaPorte.Copias hojas por carta. Poné los remitos en la bandeja en ese mismo orden.</span>
+    </div>
+}
+
+@if (_cartas.Count > 0)
+{
+    <div class="split" style="grid-template-columns: minmax(0, 1fr) 320px">
+        <section class="card pad" aria-label="Vista previa">
+            @if (_cartas.Count > 1)
+            {
+                <div class="actions" style="justify-content: space-between; margin-bottom: 12px">
+                    <MudIconButton Icon="@Icons.Material.Outlined.ChevronLeft" Variant="Variant.Outlined" aria-label="Anterior" Disabled="@(_idx == 0)" OnClick="@(() => _idx--)" />
+                    <span style="font-weight: 700">Carta @(_idx + 1) de @_cartas.Count · Nº @Actual.Numero · @Actual.Isotanque</span>
+                    <MudIconButton Icon="@Icons.Material.Outlined.ChevronRight" Variant="Variant.Outlined" aria-label="Siguiente" Disabled="@(_idx == _cartas.Count - 1)" OnClick="@(() => _idx++)" />
+                </div>
+            }
+            <div class="carta-preview-marco">
+                <div class="carta-preview">
+                    <CartaPorteHoja D="Actual" Guia="true" />
+                </div>
+            </div>
+        </section>
+
+        <aside class="stack">
+            <div class="card pad stack" style="gap: 12px">
+                <h2 style="margin: 0; font-size: 16px; font-weight: 800">Calibrar la impresión</h2>
+                <p class="muted small" style="margin: 0">
+                    La primera vez: imprimí una prueba en hoja común, ponela sobre un remito a contraluz y mové los datos hasta que caigan en su lugar.
+                    Queda guardado para las próximas.
+                </p>
+                <div style="display: grid; grid-template-columns: repeat(3, 44px); gap: 6px; justify-content: center">
+                    <span></span>
+                    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowUp" Variant="Variant.Outlined" aria-label="Subir" OnClick="@(() => Mover(0, -0.5))" />
+                    <span></span>
+                    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowLeft" Variant="Variant.Outlined" aria-label="Izquierda" OnClick="@(() => Mover(-0.5, 0))" />
+                    <MudIconButton Icon="@Icons.Material.Outlined.CenterFocusStrong" Variant="Variant.Outlined" aria-label="Volver al centro" OnClick="@(() => Mover(null, null))" />
+                    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowRight" Variant="Variant.Outlined" aria-label="Derecha" OnClick="@(() => Mover(0.5, 0))" />
+                    <span></span>
+                    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowDown" Variant="Variant.Outlined" aria-label="Bajar" OnClick="@(() => Mover(0, 0.5))" />
+                    <span></span>
+                </div>
+                <div class="line"><span>Horizontal</span><span class="num">@Settings.CartaPorte.CorrimientoXmm.ToString("0.0") mm</span></div>
+                <div class="line"><span>Vertical</span><span class="num">@Settings.CartaPorte.CorrimientoYmm.ToString("0.0") mm</span></div>
+                <p class="muted small" style="margin: 0">Cada clic mueve medio milímetro. En el diálogo de impresión elegí tamaño A4, escala 100 % y sin márgenes.</p>
+            </div>
+            @if (_cartas.Count > 1)
+            {
+                <div class="card pad stack" style="gap: 6px">
+                    <h2 style="margin: 0 0 4px; font-size: 16px; font-weight: 800">Cartas a imprimir</h2>
+                    @for (var i = 0; i < _cartas.Count; i++)
+                    {
+                        var n = i;
+                        <button type="button" class="vig-btn @(n == _idx ? "on" : "")" style="padding: 8px 12px; gap: 2px" @onclick="@(() => _idx = n)">
+                            <span class="vig-top"><span class="num" style="font-weight: 800">Nº @_cartas[n].Numero</span><span class="small muted">@(_cartas[n].EsRetiro ? "Retiro" : "Devolución")</span></span>
+                            <span class="vig-sub">@_cartas[n].Isotanque · @_cartas[n].Aditivo</span>
+                        </button>
+                    }
+                </div>
+            }
+        </aside>
+    </div>
+
+    <div class="print-area">
+        @foreach (var c in _aImprimir)
+        {
+            for (var i = 0; i < _copias; i++)
+            {
+                <CartaPorteHoja D="c" />
+            }
+        }
+    </div>
+}
+else if (_error is null)
+{
+    <div class="card pad">No hay cartas para imprimir. Elegilas desde <a href="cartas">Cartas de porte</a> o generalas en <a href="isotanques">Isotanques</a>.</div>
+}
+
+@code {
+    [Parameter] public int CicloId { get; set; }
+    [Parameter] public string? Tipo { get; set; }
+
+    private List<DatosCarta> _cartas = [];
+    private List<CartaRef> _refs = [];
+    private List<DatosCarta> _aImprimir = [];
+    private List<(bool Bloquea, string Texto)> _avisos = [];
+    private string? _error;
+    private int _idx, _copias = 1;
+    private bool _imprimir;
+
+    private DatosCarta Actual => _cartas[Math.Clamp(_idx, 0, _cartas.Count - 1)];
+    private bool Bloqueada => _avisos.Any(a => a.Bloquea);
+
+    private string Titulo => _cartas.Count switch
+    {
+        0 => "Imprimir cartas de porte",
+        1 => $"Carta de porte Nº {_cartas[0].Numero}",
+        _ => $"{_cartas.Count} cartas de porte"
+    };
+    private string? Subtitulo => _cartas.Count switch
+    {
+        0 => null,
+        1 => $"{_cartas[0].Titulo} · isotanque {_cartas[0].Isotanque} · {_cartas[0].Fecha:dd/MM/yyyy}",
+        _ => $"Números {_cartas[0].Numero} a {_cartas[^1].Numero}"
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _error = null;
+        _refs = CicloId > 0
+            ? new List<CartaRef> { new(CicloId, !string.Equals(Tipo, "devolucion", StringComparison.OrdinalIgnoreCase)) }
+            : Cola.Cartas.ToList();
+        try
+        {
+            _cartas = await Cartas.ArmarVariasAsync(_refs);
+            _idx = 0;
+            _avisos = Cartas.Avisos();
+            foreach (var c in _cartas)
+                _avisos.AddRange(Cartas.Avisos(c.Numero).Where(a => !_avisos.Contains(a)));
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+    }
+
+    private void Mover(double? dx, double? dy)
+    {
+        var c = Settings.CartaPorte;
+        if (dx is null) { c.CorrimientoXmm = 0; c.CorrimientoYmm = 0; }
+        else { c.CorrimientoXmm = Math.Round(c.CorrimientoXmm + dx.Value, 1); c.CorrimientoYmm = Math.Round(c.CorrimientoYmm + dy!.Value, 1); }
+        Settings.Save();
+    }
+
+    /// <summary>Prueba: una sola hoja de la carta que se está viendo. Real: todas las cartas, N copias cada una, y queda registrado.</summary>
+    private async Task Imprimir(bool prueba)
+    {
+        if (prueba)
+        {
+            _aImprimir = [Actual];
+            _copias = 1;
+        }
+        else
+        {
+            _aImprimir = _cartas;
+            _copias = Math.Max(1, Settings.CartaPorte.Copias);
+            await Cartas.MarcarImpresasAsync(_refs);
+        }
+        _imprimir = true;   // se imprime después de dibujar las hojas (OnAfterRenderAsync)
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_imprimir) return;
+        _imprimir = false;
+        await JS.InvokeVoidAsync("print");
+    }
+}

@@ -1,0 +1,158 @@
+@inject ViajesService Viajes
+@inject MaestrosService Maestros
+@inject IDialogService Dialogos
+
+<MudDialog>
+    <DialogContent>
+        @if (_v is null)
+        {
+            <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+        }
+        else
+        {
+            @if (_v.LiquidacionId is not null)
+            {
+                <div class="banner banner-warn" style="margin-bottom: 12px"><MudIcon Icon="@Icons.Material.Outlined.Lock" /><span>Este viaje ya está liquidado: solo se puede consultar.</span></div>
+            }
+            @if (_v.ErrorCalculo is not null)
+            {
+                <div class="banner banner-error" style="margin-bottom: 12px"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_v.ErrorCalculo</span></div>
+            }
+            @if (_v.CicloId is not null && !_soloLectura)
+            {
+                <div class="banner banner-ok" style="margin-bottom: 12px"><MudIcon Icon="@Icons.Material.Outlined.Sync" />
+                    <span>Viaje de Isotanques (carta de @(_v.Rol == RolesViaje.Devolucion ? "devolución" : "retiro")): si corregís fechas, hora, carta o destino, también se corrige el isotanque.</span></div>
+            }
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_v.CartaPorte" Label="Carta de porte" Variant="Variant.Outlined" Required="true" ReadOnly="_soloLectura" /></MudItem>
+                <MudItem xs="12" sm="4"><MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_pedido" Label="@EtiquetaPedido" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" ReadOnly="_soloLectura" /></MudItem>
+                <MudItem xs="12" sm="4"><MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_salida" Label="@EtiquetaCarga" HelperText="Define la tarifa" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" ReadOnly="_soloLectura" /></MudItem>
+                <MudItem xs="12" sm="4"><HoraInput @bind-Time="_hora" Label="@EtiquetaHora" HelperText="@AyudaHora"
+                                                          ReadOnly="@(_soloLectura || _v.Rol == RolesViaje.Devolucion)" /></MudItem>
+                <MudItem xs="12" sm="4">
+                    <Combo TValue="int" @bind-Value="_v.SemiId" Label="Semi" ReadOnly="_soloLectura" Items="@(_semis.Select(s => new ComboItem<int>(s.Id, $"{s.Patente} · {s.Tipo}")))" />
+                </MudItem>
+                <MudItem xs="12" sm="4"><MudNumericField T="int?" @bind-Value="_v.Km" Label="Km" HelperText="Solo si la ruta no tiene tarifa" Variant="Variant.Outlined" Min="0" ReadOnly="_soloLectura" /></MudItem>
+                <MudItem xs="12" sm="6">
+                    <Combo TValue="int" @bind-Value="_v.OrigenId" Label="Origen" ReadOnly="_soloLectura" Items="@(_lugares.Select(l => new ComboItem<int>(l.Id, l.Nombre)))" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <Combo TValue="int" @bind-Value="_v.DestinoId" Label="Destino" ReadOnly="_soloLectura" Items="@(_lugares.Select(l => new ComboItem<int>(l.Id, l.Nombre)))" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <Combo TValue="int?" @bind-Value="_v.ChoferId" Label="Chofer" ReadOnly="_soloLectura" Clearable="true" Items="@(_choferes.Select(c => new ComboItem<int?>(c.Id, c.Etiqueta)))" />
+                </MudItem>
+                <MudItem xs="12" sm="4">@if (_soloLectura) { <MudTextField T="string" Value="_v.Tractor" Label="Tractor" Variant="Variant.Outlined" ReadOnly="true" /> } else { <TractorInput @bind-Value="_v.Tractor" /> }</MudItem>
+                <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_v.Isotanque" Label="Isotanque" Variant="Variant.Outlined" ReadOnly="_soloLectura" /></MudItem>
+                <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_v.Denominacion" Label="Denominación" Variant="Variant.Outlined" ReadOnly="_soloLectura" /></MudItem>
+                <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_v.CileNro" Label="CILE Nº" Variant="Variant.Outlined" ReadOnly="_soloLectura" /></MudItem>
+                <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_v.ReporteLavadero" Label="Reporte lavadero" Variant="Variant.Outlined" ReadOnly="_soloLectura" /></MudItem>
+                <MudItem xs="12"><MudTextField T="string" @bind-Value="_v.Observaciones" Label="Observaciones" Variant="Variant.Outlined" Lines="2" ReadOnly="_soloLectura" /></MudItem>
+            </MudGrid>
+
+            <div class="card pad" style="margin-top: 16px; display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px">
+                <div><span class="muted small">Flete</span><div class="num" style="font-weight: 700">@Dinero.FmtOGuion(_v.FleteCent + _v.FleteKmCent)</div></div>
+                <div><span class="muted small">Estadía (@_v.DiasEstadia d)</span><div class="num" style="font-weight: 700">@Dinero.FmtOGuion(_v.EstadiaCent)</div></div>
+                <div><span class="muted small">Estadía 14 hs</span><div class="num" style="font-weight: 700">@Dinero.FmtOGuion(_v.Estadia14Cent)</div></div>
+                <div><span class="muted small">Total</span><div class="num" style="font-weight: 800">@Dinero.Fmt(_v.TotalCalculadoCent)</div></div>
+            </div>
+
+            @if (_error is not null)
+            {
+                <div class="banner banner-error" style="margin-top: 12px"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_error</span></div>
+            }
+        }
+    </DialogContent>
+    <DialogActions>
+        @if (!_soloLectura)
+        {
+            <MudButton Color="Color.Error" StartIcon="@Icons.Material.Outlined.Delete" OnClick="Eliminar" Style="margin-right: auto">Eliminar viaje</MudButton>
+        }
+        <MudButton OnClick="@(() => Dialogo.Cancel())">@(_soloLectura ? "Cerrar" : "Cancelar")</MudButton>
+        @if (!_soloLectura)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_guardando" OnClick="Guardar">Guardar y recalcular</MudButton>
+        }
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    [Parameter] public int ViajeId { get; set; }
+
+    private Viaje? _v;
+    private List<Semi> _semis = [];
+    private List<Lugar> _lugares = [];
+    private List<Chofer> _choferes = [];
+    private DateTime? _pedido, _salida;
+    private TimeSpan? _hora;
+    private string? _error;
+    private bool _guardando;
+    private bool _soloLectura => _v?.LiquidacionId is not null;
+
+    // En los viajes de Isotanques cada fecha tiene un significado propio: se muestra con su nombre real.
+    private string EtiquetaPedido => _v?.Rol switch
+    {
+        RolesViaje.Retiro => "Pedido de YPF",
+        RolesViaje.Devolucion => "Salió vacío de YPF",
+        _ => "Fecha pedido"
+    };
+    private string EtiquetaCarga => _v?.Rol switch
+    {
+        RolesViaje.Retiro => "Entrada a YPF (fecha de carga)",
+        RolesViaje.Devolucion => "Fecha de devolución",
+        _ => "Salida YPF"
+    };
+    private string EtiquetaHora => _v?.Rol == RolesViaje.Retiro ? "Hora salida vacío de YPF" : "Hora de salida";
+    private string? AyudaHora => _v?.Rol switch
+    {
+        RolesViaje.Retiro => "Desde las 14:01 suma estadía de 14 hs",
+        RolesViaje.Devolucion => "No aplica en devoluciones",
+        _ => null
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        _v = await Viajes.ObtenerAsync(ViajeId);
+        _semis = await Maestros.SemisAsync();
+        _lugares = await Maestros.LugaresAsync();
+        _choferes = await Maestros.ChoferesAsync();
+        if (_v is null) return;
+        _pedido = _v.FechaPedido.ToDateTime(TimeOnly.MinValue);
+        _salida = _v.FechaSalidaYPF.ToDateTime(TimeOnly.MinValue);
+        _hora = _v.HoraSalida?.ToTimeSpan();
+    }
+
+    private async Task Guardar()
+    {
+        if (_v is null) return;
+        _error = null;
+        if (_pedido is null || _salida is null) { _error = "Completá las dos fechas."; return; }
+        if (string.IsNullOrWhiteSpace(_v.CartaPorte)) { _error = "Completá la carta de porte."; return; }
+        _v.FechaPedido = DateOnly.FromDateTime(_pedido.Value);
+        _v.FechaSalidaYPF = DateOnly.FromDateTime(_salida.Value);
+        _v.HoraSalida = _hora is { } h ? TimeOnly.FromTimeSpan(h) : null;
+        _guardando = true;
+        try
+        {
+            await Viajes.GuardarAsync(_v);
+            Dialogo.Close(DialogResult.Ok("guardado"));
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _guardando = false; }
+    }
+
+    private async Task Eliminar()
+    {
+        var ok = await Dialogos.ShowMessageBox("Eliminar viaje",
+            $"Se elimina la carta de porte {_v?.CartaPorte}. Si la volvés a importar, entra de nuevo.",
+            yesText: "Eliminar", cancelText: "Cancelar");
+        if (ok != true) return;
+        try
+        {
+            await Viajes.EliminarAsync(ViajeId);
+            Dialogo.Close(DialogResult.Ok("eliminado"));
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+    }
+}

@@ -1,0 +1,166 @@
+@inject IsotanquesService Isotanques
+@inject CartaPorteService Cartas
+@inject MaestrosService Maestros
+
+<MudDialog>
+    <DialogContent>
+        <div class="stack" style="padding-top: 4px">
+            @foreach (var (bloquea, texto) in Cartas.Avisos())
+            {
+                <div class="banner @(bloquea ? "banner-error" : "banner-warn")"><MudIcon Icon="@Icons.Material.Outlined.WarningAmber" /><span>@texto</span></div>
+            }
+
+            @if (_candidatos.Count == 0)
+            {
+                <div class="banner banner-ok"><MudIcon Icon="@Icons.Material.Outlined.Info" />
+                    <span>@(Retiro ? "No hay isotanques a retirar sin carta de porte. Cargá primero el pedido semanal." : "No hay isotanques con devolución pedida esperando fecha.")</span></div>
+            }
+            else
+            {
+                @if (Retiro)
+                {
+                    <Combo TValue="DateOnly" Value="_pedido" ValueChanged="CambiarPedido" Label="Pedido de YPF (por fecha de carga del mail)"
+                           Items="@(_candidatos.GroupBy(c => DateOnly.FromDateTime(c.FechaAlta)).OrderByDescending(g => g.Key)
+                                       .Select(g => new ComboItem<DateOnly>(g.Key, $"Cargado el {g.Key:dd/MM/yyyy} · {g.Count()} isotanques")))" />
+                }
+
+                <MudGrid Spacing="2">
+                    <MudItem xs="12" sm="6">
+                        <MudNumericField T="int" @bind-Value="_numeroInicial" Label="Primer número de remito" Variant="Variant.Outlined"
+                                         HelperText="El del primer remito en blanco del talonario" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_fecha" Label="@(Retiro ? "Fecha de retiro" : "Fecha de devolución (la que informó YPF)")" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <Combo TValue="int?" @bind-Value="_lugarId" Label="@(Retiro ? "Retira en" : "Lugar de devolución")" Items="@(_lugares.Where(l => !l.EsPlantaDescarga).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
+                    </MudItem>
+                    @if (Retiro)
+                    {
+                        <MudItem xs="12" sm="6">
+                            <Combo TValue="int?" @bind-Value="_plantaId" Label="Planta de descarga" Items="@(_lugares.Where(l => l.EsPlantaDescarga).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
+                        </MudItem>
+                    }
+                </MudGrid>
+
+                <MudTable T="IsotanqueCiclo" Items="Lista" Dense="true" Elevation="0" Class="tabla" FixedHeader="true" Height="38vh">
+                    <HeaderContent>
+                        <MudTh>Va</MudTh><MudTh>Remito</MudTh><MudTh>Isotanque</MudTh><MudTh>Aditivo</MudTh>
+                        <MudTh>@(Retiro ? "Pedido" : "Salió vacío")</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd><MudCheckBox T="bool" Value="@(!_fuera.Contains(context.Id))" ValueChanged="@(v => Marcar(context.Id, v))" Color="Color.Primary" Dense="true" /></MudTd>
+                        <MudTd><span class="num" style="font-weight: 800">@(NumeroDe(context) is { } n ? n.ToString() : "—")</span></MudTd>
+                        <MudTd><span class="patente">@context.Isotanque</span></MudTd>
+                        <MudTd>
+                            @context.Aditivo?.Nombre
+                            @if (context.Aditivo?.CargaPeligrosa == true) { <span class="chip chip-error" style="margin-left: 6px">Peligrosa</span> }
+                        </MudTd>
+                        <MudTd Class="num">@((Retiro ? context.FechaPedido : context.FechaSalidaVacio)?.ToString("dd/MM") ?? "—")</MudTd>
+                    </RowTemplate>
+                </MudTable>
+                <span class="muted small">
+                    Se generan @Elegidos.Count cartas, del Nº @_numeroInicial al Nº @(Numeros.LastOrDefault(_numeroInicial)), en este orden.
+                    @if (Numeros.Count > 1 && Numeros[^1] - Numeros[0] + 1 != Numeros.Count)
+                    {
+                        <strong>El talonario se termina en el medio: las últimas siguen en el próximo talonario.</strong>
+                    }
+                    Revisá que coincidan con los remitos del talonario antes de imprimir. Semi, camión y chofer los completa tráfico.
+                </span>
+                <SelectorModoCarta @bind-Modo="_modo" Plural="true" />
+            }
+
+            @if (_error is not null)
+            {
+                <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_error</span></div>
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialogo.Cancel())">Cancelar</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@(_modo == ModoCarta.Imprimir ? Icons.Material.Outlined.Print : Icons.Material.Outlined.Save)"
+                   Disabled="@(_guardando || Elegidos.Count == 0 || (_modo != ModoCarta.YaImpresa && Cartas.Avisos().Any(a => a.Bloquea)))" OnClick="Generar">
+            @(_modo switch
+            {
+                ModoCarta.Imprimir => $"Generar {Elegidos.Count} cartas e imprimir",
+                ModoCarta.Cola => $"Generar {Elegidos.Count} cartas a la cola",
+                _ => $"Registrar {Elegidos.Count} cartas"
+            })
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    /// <summary>true: cartas de retiro de un pedido. false: cartas de devolución (mismo lugar y fecha).</summary>
+    [Parameter] public bool Retiro { get; set; } = true;
+
+    private List<IsotanqueCiclo> _candidatos = [];
+    private List<Lugar> _lugares = [];
+    private readonly HashSet<int> _fuera = [];
+    private DateOnly _pedido;
+    private int _numeroInicial;
+    private DateTime? _fecha = DateTime.Today;
+    private int? _lugarId, _plantaId;
+    private string? _error;
+    private bool _guardando;
+    private ModoCarta _modo = ModoCarta.Imprimir;
+
+    // El mail trae una fecha de pedido por fila (7, 8, 9/10…): el pedido se agrupa por el día en que se cargó.
+    private IEnumerable<IsotanqueCiclo> Lista => Retiro ? _candidatos.Where(c => DateOnly.FromDateTime(c.FechaAlta) == _pedido) : _candidatos;
+    private List<IsotanqueCiclo> Elegidos => Lista.Where(c => !_fuera.Contains(c.Id)).ToList();
+
+    // Si el talonario se termina en el medio del lote, los números siguen en el próximo talonario cargado.
+    private List<int> Numeros => Cartas.Numeros(_numeroInicial, Elegidos.Count);
+
+    private int? NumeroDe(IsotanqueCiclo c)
+    {
+        var i = Elegidos.FindIndex(x => x.Id == c.Id);
+        return i < 0 ? null : Numeros[i];
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _lugares = await Maestros.LugaresAsync(soloActivos: true);
+        var todos = await Isotanques.ListarAsync();
+        _candidatos = (Retiro
+                ? todos.Where(c => c.Estado == EstadosIsotanque.ARetirar && c.CartaPorteRetiro is null)
+                : todos.Where(c => c.Estado == EstadosIsotanque.DevolucionSolicitada))
+            .OrderBy(c => c.FechaPedido).ThenBy(c => c.Isotanque).ToList();
+        if (_candidatos.Count > 0) _pedido = _candidatos.Max(c => DateOnly.FromDateTime(c.FechaAlta));
+
+        _numeroInicial = int.TryParse(await Cartas.SiguienteNumeroAsync(), out var n) ? n : Cartas.TalonarioVigente?.T.Desde ?? 1;
+        if (Retiro)
+        {
+            _lugarId = _lugares.FirstOrDefault(l => l.Nombre == "EXOLOGISTICA")?.Id;
+            _plantaId = _lugares.FirstOrDefault(l => l.EsPlantaDescarga && l.Nombre == "CILE")?.Id;
+        }
+    }
+
+    private void CambiarPedido(DateOnly p)
+    {
+        _pedido = p;
+        _fuera.Clear();
+    }
+
+    private void Marcar(int id, bool va)
+    {
+        if (va) _fuera.Remove(id); else _fuera.Add(id);
+    }
+
+    private async Task Generar()
+    {
+        _error = null;
+        if (_fecha is null) { _error = "Elegí la fecha."; return; }
+        var elegidos = Elegidos.Select(c => c.Id).ToList();
+        _guardando = true;
+        try
+        {
+            await Isotanques.GenerarCartasLoteAsync(Retiro, elegidos, Numeros,
+                new DatosPaso { Fecha = DateOnly.FromDateTime(_fecha.Value), LugarId = _lugarId, PlantaId = _plantaId, YaImpresa = _modo == ModoCarta.YaImpresa });
+            Dialogo.Close(DialogResult.Ok(new ResultadoLoteCartas(elegidos.Select(id => new CartaRef(id, Retiro)).ToList(), _modo)));
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _guardando = false; }
+    }
+}

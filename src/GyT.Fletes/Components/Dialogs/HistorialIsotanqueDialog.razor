@@ -1,0 +1,37 @@
+@inject IsotanquesService Isotanques
+
+<MudDialog>
+    <DialogContent>
+        @if (_ciclos is null)
+        {
+            <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+        }
+        else
+        {
+            <MudTable T="IsotanqueCiclo" Items="_ciclos" Dense="true" Elevation="0" Class="tabla">
+                <HeaderContent>
+                    <MudTh>Pedido</MudTh><MudTh>Aditivo</MudTh><MudTh>Planta</MudTh><MudTh>Entró</MudTh><MudTh>Salió vacío</MudTh>
+                    <MudTh>Devuelto</MudTh><MudTh>Cartas de porte</MudTh><MudTh>Estado</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd Class="num">@context.FechaPedido.ToString("dd/MM/yy")</MudTd>
+                    <MudTd>@context.Aditivo?.Nombre</MudTd>
+                    <MudTd>@(context.Planta?.Nombre ?? "—")</MudTd>
+                    <MudTd Class="num">@(context.FechaIngresoPlanta?.ToString("dd/MM") ?? "—")</MudTd>
+                    <MudTd Class="num">@(context.FechaSalidaVacio is { } s ? $"{s:dd/MM} {context.HoraSalidaVacio:HH\\:mm}" : "—")</MudTd>
+                    <MudTd Class="num">@(context.FechaDevuelto is { } d ? $"{d:dd/MM} · {context.LugarDevolucion?.Nombre}" : "—")</MudTd>
+                    <MudTd Class="num">@string.Join(" / ", new[] { context.CartaPorteRetiro, context.CartaPorteDevolucion }.Where(x => x != null))</MudTd>
+                    <MudTd>@context.Estado</MudTd>
+                </RowTemplate>
+            </MudTable>
+        }
+    </DialogContent>
+    <DialogActions><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => Dialogo.Cancel())">Cerrar</MudButton></DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    [Parameter] public string Isotanque { get; set; } = "";
+    private List<IsotanqueCiclo>? _ciclos;
+    protected override async Task OnInitializedAsync() => _ciclos = await Isotanques.HistorialAsync(Isotanque);
+}

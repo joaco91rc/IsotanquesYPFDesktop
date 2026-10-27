@@ -1,0 +1,66 @@
+@*
+    Una hoja A4 con los datos variables, ubicados sobre el remito preimpreso de G&T (medidas en mm desde el borde de la hoja).
+    Las posiciones salen de la foto del formulario; el corrimiento de Configuración ajusta todo junto.
+    Semi, camión, chofer, fecha y hora del transporte quedan en blanco: los completa tráfico a mano.
+*@
+<div class="carta-pagina @(Guia ? "carta-con-guia" : "")">
+    <div class="carta-capa" style="transform: translate(@Mm(D.Config.CorrimientoXmm), @Mm(D.Config.CorrimientoYmm))">
+        @if (Guia)
+        {
+            @* Referencias del formulario (solo en pantalla) para ver dónde cae cada dato *@
+            <div class="carta-guia" style="left: 9mm; top: 18mm; width: 113mm; height: 37mm">G&amp;T · encabezado preimpreso</div>
+            <div class="carta-guia" style="left: 130mm; top: 18mm; width: 62mm; height: 37mm">REMITO Nº @D.Numero</div>
+            <div class="carta-guia" style="left: 15mm; top: 59mm; width: 179mm; height: 29mm">Señor/es · Lugar de carga</div>
+            <div class="carta-guia" style="left: 9mm; top: 91mm; width: 183mm; height: 93mm">Artículo · Descripción · Cantidad</div>
+            <div class="carta-guia" style="left: 7mm; top: 223mm; width: 199mm; height: 42mm">Datos del transportista</div>
+        }
+
+        @foreach (var (x, valor) in new[] { (155.2, D.Fecha.ToString("dd")), (166.7, D.Fecha.ToString("MM")), (178.1, D.Fecha.ToString("yy")) })
+        {
+            <span class="carta-campo carta-centro carta-fecha" style="left: @Mm(x - 5); top: @Mm(36.6 - 2.2); width: 10mm">@valor</span>
+        }
+
+        @Campo(49.2, 63.9, 62, Cfg.Senores)
+        @Campo(49.2, 68.0, 62, Cfg.Nombre)
+        @Campo(49.2, 72.1, 62, Cfg.Domicilio)
+        @Campo(49.2, 76.0, 62, Cfg.Localidad)
+        @Campo(49.2, 79.8, 62, Cfg.Cuit)
+        @Campo(49.2, 84.2, 64, D.LugarCarga)
+
+        @Campo(144.8, 65.0, 50, Cfg.Telefono)
+        @Campo(144.8, 69.1, 50, Cfg.CodigoPostal)
+        @Campo(144.8, 72.7, 50, Cfg.Provincia)
+        @Campo(144.8, 80.9, 50, Cfg.CondicionIva)
+
+        @* Renglones de la tabla cada 6,3 mm. Artículo = código de YPF; Descripción = producto, isotanque e interno. *@
+        <span class="carta-campo carta-centro" style="left: 11mm; top: @Mm(99.5 - 1.7); width: 38mm">@(D.Codigo ?? "ISOTANQUE")</span>
+        @Campo(53, 99.5, 120, $"{D.Aditivo} - ISOTANQUE {D.Isotanque}")
+        <span class="carta-campo carta-centro" style="left: 166mm; top: @Mm(99.5 - 1.7); width: 21mm">1</span>
+        @Campo(53, 105.8, 120, (D.Interno is { } i ? $"CILE Nº {i} - " : "") + (D.EsRetiro ? "ISOTANQUE LLENO" : "ISOTANQUE VACIO"))
+        @if (D.Peligrosa || D.Calienta)
+        {
+            @Campo(53, 112.1, 120, string.Join(" - ", new[] { D.Peligrosa ? "CARGA PELIGROSA" : null, D.Calienta ? "REQUIERE CALENTAMIENTO" : null }.Where(x => x != null)))
+        }
+
+        @Campo(41, 233.9, 95, Cfg.TransportistaNombre)
+        @Campo(41, 252.2, 150, D.LugarEntrega)
+        @Campo(41, 256.6, 150, D.Titulo.ToUpperInvariant())
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DatosCarta D { get; set; } = default!;
+    /// <summary>En pantalla muestra recuadros de referencia del formulario. Al imprimir siempre va en false.</summary>
+    [Parameter] public bool Guia { get; set; }
+
+    private ConfigCartaPorte Cfg => D.Config;
+
+    private static string Mm(double v) => v.ToString("0.##", CultureInfo.InvariantCulture) + "mm";
+
+    /// <summary>Texto apoyado sobre el renglón que pasa por (x, y) mm, recortado al ancho del renglón.</summary>
+    private RenderFragment Campo(double x, double y, double ancho, string? texto) => __builder =>
+    {
+        if (string.IsNullOrWhiteSpace(texto)) return;
+        <span class="carta-campo" style="left: @Mm(x); top: @Mm(y - 2.2); width: @Mm(ancho)">@texto</span>
+    };
+}

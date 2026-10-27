@@ -1,0 +1,83 @@
+@typeparam TItem where TItem : class, new()
+
+<MudDialog>
+    <DialogContent>
+        <div class="stack" style="padding-top: 4px">
+            <section class="grid4" aria-label="Resumen de la importación">
+                <Tile Numero="@Contar(EstadoFilaAbm.Nuevo).ToString()" Etiqueta="Nuevos" Icono="@Icons.Material.Outlined.AddCircleOutline" Tono="verde" />
+                <Tile Numero="@Contar(EstadoFilaAbm.Actualiza).ToString()" Etiqueta="Se actualizan" Icono="@Icons.Material.Outlined.Sync" Tono="naranja" />
+                <Tile Numero="@Contar(EstadoFilaAbm.SinCambios).ToString()" Etiqueta="Sin cambios" Icono="@Icons.Material.Outlined.RemoveCircleOutline" Tono="gris" />
+                <Tile Numero="@Contar(EstadoFilaAbm.Error).ToString()" Etiqueta="Con error (no se importan)" Icono="@Icons.Material.Outlined.ErrorOutline"
+                      Tono="@(Contar(EstadoFilaAbm.Error) > 0 ? "rojo" : "gris")" />
+            </section>
+
+            <MudTable T="FilaAbm<TItem>" Items="Filas" Dense="true" Elevation="0" Class="tabla" FixedHeader="true" Height="45vh">
+                <HeaderContent>
+                    <MudTh>Fila</MudTh><MudTh>@ClaveEtiqueta</MudTh><MudTh>Estado</MudTh>
+                    @foreach (var c in _otros) { <MudTh>@c.Meta.Etiqueta</MudTh> }
+                    <MudTh>Detalle</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd Class="num muted">@context.Fila</MudTd>
+                    <MudTd><span style="font-weight: 700">@context.Clave</span></MudTd>
+                    <MudTd>
+                        <span class="chip @(context.Estado switch { EstadoFilaAbm.Nuevo => "chip-ok", EstadoFilaAbm.Actualiza => "chip-eventual", EstadoFilaAbm.Error => "chip-error", _ => "chip-skip" })">
+                            @(context.Estado switch { EstadoFilaAbm.Nuevo => "Nuevo", EstadoFilaAbm.Actualiza => "Actualiza", EstadoFilaAbm.Error => "Error", _ => "Sin cambios" })
+                        </span>
+                    </MudTd>
+                    @foreach (var c in _otros)
+                    {
+                        var v = c.Prop.GetValue(context.Item);
+                        <MudTd><span class="small">@(v is bool b ? (b ? "Sí" : "No") : v)</span></MudTd>
+                    }
+                    <MudTd Class="wrap"><span class="small muted">@context.Detalle</span></MudTd>
+                </RowTemplate>
+            </MudTable>
+
+            @if (_errores.Count > 0)
+            {
+                <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" />
+                    <div class="grow"><strong>No se pudieron guardar @_errores.Count:</strong><ul>@foreach (var e in _errores.Take(8)) { <li>@e</li> }</ul></div></div>
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialogo.Cancel())">Cancelar</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Check"
+                   Disabled="@(_guardando || Filas.Count(f => f.SeGuarda) == 0)" OnClick="Confirmar">
+            Importar @Filas.Count(f => f.SeGuarda) @(Filas.Count(f => f.SeGuarda) == 1 ? "registro" : "registros")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    [Parameter] public List<FilaAbm<TItem>> Filas { get; set; } = [];
+    [Parameter] public Func<TItem, Task> Guardar { get; set; } = default!;
+
+    private readonly List<AbmCampo> _campos = AbmCampo.De<TItem>();
+    private List<AbmCampo> _otros = [];
+    private readonly List<string> _errores = [];
+    private bool _guardando;
+
+    private string ClaveEtiqueta => _campos.FirstOrDefault(c => c.Meta.Clave)?.Meta.Etiqueta ?? "Clave";
+    private int Contar(EstadoFilaAbm e) => Filas.Count(f => f.Estado == e);
+
+    protected override void OnInitialized() => _otros = _campos.Where(c => !c.Meta.Clave).ToList();
+
+    /// <summary>Guarda fila por fila con la misma validación que la carga manual. Las que fallan se informan y el resto queda guardado.</summary>
+    private async Task Confirmar()
+    {
+        _guardando = true;
+        _errores.Clear();
+        var ok = 0;
+        foreach (var f in Filas.Where(f => f.SeGuarda))
+        {
+            try { await Guardar(f.Item); ok++; }
+            catch (Exception ex) { _errores.Add($"Fila {f.Fila} ({f.Clave}): {Errores.Mensaje(ex)}"); }
+        }
+        _guardando = false;
+        if (_errores.Count == 0) Dialogo.Close(DialogResult.Ok(ok));
+        else StateHasChanged();
+    }
+}

@@ -1,0 +1,288 @@
+@page "/importar"
+@inject ImportadorViajesService Importador
+@inject PlantillaService Plantilla
+@inject MaestrosService Maestros
+@inject IFileDialogService Archivos
+@inject ISnackbar Snackbar
+@inject NavigationManager Nav
+
+<PageHeader Crumb="Importar viajes" Titulo="@(_res is null ? "Importar viajes" : "Revisar importación")"
+            Subtitulo="Nada se guarda hasta que confirmes. Las cartas de porte ya cargadas se actualizan, no se duplican.">
+    <Acciones>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Download" OnClick="DescargarTemplate">Descargar template</MudButton>
+    </Acciones>
+</PageHeader>
+
+<ol class="steps" aria-label="Pasos">
+    <li class="step @(_res is null ? "on" : "done")"><span class="dot">@if (_res is null) { <text>1</text> } else { <MudIcon Icon="@Icons.Material.Outlined.Check" Size="Size.Small" /> }</span>Archivo</li>
+    <li class="step-bar @(_res is null ? "" : "done")" aria-hidden="true"></li>
+    <li class="step @(_res is null ? "" : "on")"><span class="dot">2</span>Revisión</li>
+    <li class="step-bar" aria-hidden="true"></li>
+    <li class="step"><span class="dot">3</span>Confirmación</li>
+</ol>
+
+@if (_error is not null)
+{
+    <div class="banner banner-error" role="alert"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span class="grow">@_error</span></div>
+}
+
+@if (_res is null)
+{
+    <section class="card pad" style="display: flex; flex-direction: column; align-items: flex-start; gap: 14px">
+        <h2 style="margin: 0; font-size: 18px; font-weight: 800">Elegí el Excel de viajes</h2>
+        <p class="muted" style="margin: 0; max-width: 680px">
+            Sirve el template de la app o el Excel de siempre (hoja "Fletes"): se buscan las columnas por nombre.
+            Si el archivo tiene contraseña de apertura, sacásela antes en Excel.
+        </p>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.UploadFile" Disabled="_trabajando" OnClick="Elegir">
+            @(_trabajando ? "Leyendo…" : "Elegir archivo")
+        </MudButton>
+    </section>
+}
+else
+{
+    <div class="card pad" style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap">
+        <span class="tile-icon tone-verde"><MudIcon Icon="@Icons.Material.Outlined.Description" /></span>
+        <div style="display: flex; flex-direction: column; gap: 3px; flex-grow: 1">
+            <span style="font-weight: 700; font-size: 15px">@_res.Archivo</span>
+            <span class="muted small">@_res.Filas.Count filas con datos · hoja "@_res.Hoja" · destino: pendientes de liquidar</span>
+        </div>
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="Reanalizar" Disabled="_trabajando">Volver a analizar</MudButton>
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="Elegir" Disabled="_trabajando">Cambiar archivo</MudButton>
+    </div>
+
+    <section class="grid4" aria-label="Resumen de la importación">
+        <Tile Numero="@((_res.Nuevos + _res.Actualiza).ToString())" Etiqueta="@(_res.Actualiza > 0 ? $"Viajes ({_res.Nuevos} nuevos · {_res.Actualiza} actualizan)" : "Viajes nuevos")"
+              Icono="@Icons.Material.Outlined.CheckCircle" Tono="verde" />
+        <Tile Numero="@_res.Errores.ToString()" Etiqueta="Errores que bloquean"
+              Icono="@(_res.Errores > 0 ? Icons.Material.Outlined.ErrorOutline : Icons.Material.Outlined.CheckCircle)" Tono="@(_res.Errores > 0 ? "rojo" : "verde")" />
+        <Tile Numero="@_res.Advertencias.ToString()" Etiqueta="Advertencias" Icono="@Icons.Material.Outlined.WarningAmber" Tono="amb" />
+        <Tile Numero="@_res.Omitidas.ToString()" Etiqueta="Filas omitidas" Icono="@Icons.Material.Outlined.RemoveCircleOutline" Tono="gris" />
+    </section>
+
+    @if (_res.SemisFaltantes.Any() || _res.LugaresFaltantes.Any() || _res.ChoferesFaltantes.Any())
+    {
+        <div class="banner banner-error">
+            <MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" />
+            <div class="grow stack" style="gap: 10px">
+                <span>Hay datos que no existen en los maestros. Dalos de alta acá y se vuelve a analizar el archivo.</span>
+                @foreach (var s in _res.SemisFaltantes)
+                {
+                    <div class="actions">
+                        <span class="patente">@s</span>
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => AltaSemi(s, true))">Alta como araña YPF (Normal)</MudButton>
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => AltaSemi(s, false))">Alta como Eventual</MudButton>
+                    </div>
+                }
+                @if (_res.ChoferesFaltantes.Count() > 1)
+                {
+                    <div class="actions">
+                        <strong>@_res.ChoferesFaltantes.Count() choferes nuevos</strong>
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => AltaChoferes(TiposChofer.Propio))">Dar de alta todos como propios</MudButton>
+                        <span class="small">Después podés asignarles el transportista en Choferes.</span>
+                    </div>
+                }
+                @foreach (var c in _res.ChoferesFaltantes)
+                {
+                    <div class="actions">
+                        <span>Chofer <strong>@c</strong></span>
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => AltaChofer(c, TiposChofer.Propio))">Alta como propio</MudButton>
+                        @if (_transportistas.Count > 0)
+                        {
+                            <MudMenu Label="De otro transportista" Variant="Variant.Outlined" Size="Size.Small" EndIcon="@Icons.Material.Outlined.ArrowDropDown" Dense="true">
+                                @foreach (var t in _transportistas)
+                                {
+                                    <MudMenuItem OnClick="@(() => AltaChofer(c, t.Nombre))">@t.Nombre</MudMenuItem>
+                                }
+                            </MudMenu>
+                        }
+                    </div>
+                }
+                @foreach (var l in _res.LugaresFaltantes)
+                {
+                    <div class="actions">
+                        <strong>@l</strong>
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => AltaLugar(l))">Dar de alta el lugar</MudButton>
+                        <span class="small">Si está mal escrito, corregilo en el Excel.</span>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
+    <section class="card" aria-label="Detalle por fila">
+        <div class="card-head">
+            <MudToggleGroup T="string" @bind-Value="_filtro" Color="Color.Primary" Size="Size.Small" CheckMark="false" Rounded="true">
+                <MudToggleItem Value="@("todas")" Text="@($"Todas · {_res.Filas.Count}")" />
+                <MudToggleItem Value="@("obs")" Text="@($"Con observaciones · {_res.Filas.Count(ConObservaciones)}")" />
+                <MudToggleItem Value="@("error")" Text="@($"Errores · {_res.Errores}")" />
+            </MudToggleGroup>
+            <span class="muted small">Total a sumar a pendientes: <strong class="num" style="color: var(--ink)">@Dinero.Fmt(_res.TotalCent)</strong> sin IVA</span>
+        </div>
+        <MudTable T="FilaImportViaje" Items="Filtradas" Hover="true" Elevation="0" Class="tabla" RowsPerPage="50">
+            <HeaderContent>
+                <MudTh>Fila</MudTh><MudTh>Carta de porte</MudTh><MudTh>Semi</MudTh><MudTh>Ruta</MudTh><MudTh>Estado</MudTh>
+                <MudTh Class="right">Total</MudTh><MudTh>Detalle</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd Class="num muted">@context.Fila</MudTd>
+                <MudTd><span class="num" style="font-weight: 600">@context.CartaPorte</span></MudTd>
+                <MudTd><span class="patente">@context.SemiTexto</span></MudTd>
+                <MudTd><span style="font-weight: 600; font-size: 13px">@context.Ruta</span></MudTd>
+                <MudTd>
+                    @switch (context)
+                    {
+                        case { Estado: EstadoFila.Error }:
+                            <span class="chip chip-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" />Error</span>
+                            break;
+                        case { Estado: EstadoFila.Omitida }:
+                            <span class="chip chip-skip"><MudIcon Icon="@Icons.Material.Outlined.RemoveCircleOutline" />Omitida</span>
+                            break;
+                        case { Advertencia: true }:
+                            <span class="chip chip-warn"><MudIcon Icon="@Icons.Material.Outlined.WarningAmber" />Advertencia</span>
+                            break;
+                        case { Corregido: true }:
+                            <span class="chip chip-fix"><MudIcon Icon="@Icons.Material.Outlined.AutoFixHigh" />Corregido</span>
+                            break;
+                        case { Estado: EstadoFila.Actualiza }:
+                            <span class="chip chip-ok"><MudIcon Icon="@Icons.Material.Outlined.Sync" />Actualiza</span>
+                            break;
+                        default:
+                            <span class="chip chip-ok"><MudIcon Icon="@Icons.Material.Outlined.Check" />Listo</span>
+                            break;
+                    }
+                </MudTd>
+                <MudTd Class="right num">@(context.SeImporta ? Dinero.Fmt(context.TotalCent) : "—")</MudTd>
+                <MudTd Class="wrap"><span class="muted small">@context.Detalle</span></MudTd>
+            </RowTemplate>
+            <NoRecordsContent><span class="muted">No hay filas con ese filtro.</span></NoRecordsContent>
+            <PagerContent><MudTablePager HideRowsPerPage="true" InfoFormat="{first_item}-{last_item} de {all_items}" /></PagerContent>
+        </MudTable>
+    </section>
+
+    <div class="card pad" style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap">
+        <span class="muted">
+            @if (_res.Errores > 0) { <text>Corregí los errores (en el Excel o dando de alta lo que falta) para poder confirmar.</text> }
+            else { <text>Se van a grabar @(_res.Nuevos + _res.Actualiza) viajes en pendientes.</text> }
+        </span>
+        <div class="actions">
+            <MudButton Variant="Variant.Outlined" OnClick="Cancelar">Cancelar</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Check"
+                       Disabled="@(_trabajando || _res.Errores > 0 || _res.Nuevos + _res.Actualiza == 0)" OnClick="Confirmar">
+                Confirmar @(_res.Nuevos + _res.Actualiza) viajes
+            </MudButton>
+        </div>
+    </div>
+}
+
+@code {
+    private ResultadoImportViajes? _res;
+    private List<Transportista> _transportistas = [];
+
+    protected override async Task OnInitializedAsync() => _transportistas = await Maestros.TransportistasAsync(soloActivos: true);
+    private string? _ruta;
+    private string? _error;
+    private string _filtro = "todas";
+    private bool _trabajando;
+
+    private static bool ConObservaciones(FilaImportViaje f) =>
+        f.Estado is EstadoFila.Error or EstadoFila.Omitida || f.Advertencia || f.Corregido;
+
+    private IEnumerable<FilaImportViaje> Filtradas => _filtro switch
+    {
+        "obs" => _res!.Filas.Where(ConObservaciones),
+        "error" => _res!.Filas.Where(f => f.Estado == EstadoFila.Error),
+        _ => _res!.Filas
+    };
+
+    private async Task Elegir()
+    {
+        var ruta = Archivos.AbrirExcel("Elegí el Excel de viajes");
+        if (ruta is null) return;
+        _ruta = ruta;
+        await Analizar();
+    }
+
+    private Task Reanalizar() => Analizar();
+
+    private async Task Analizar()
+    {
+        if (_ruta is null) return;
+        _error = null;
+        _trabajando = true;
+        StateHasChanged();
+        try
+        {
+            _res = await Task.Run(() => Importador.AnalizarAsync(_ruta));
+            _filtro = _res.Filas.Any(ConObservaciones) ? "obs" : "todas";
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); _res = null; }
+        finally { _trabajando = false; }
+    }
+
+    private async Task AltaSemi(string patente, bool arana)
+    {
+        try { await Maestros.CrearSemiAsync(patente, arana); await Analizar(); }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+
+    private async Task AltaChofer(string nombre, string tipo)
+    {
+        try { await Maestros.CrearChoferAsync(nombre, tipo); await Analizar(); }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+
+    private async Task AltaChoferes(string tipo)
+    {
+        try
+        {
+            foreach (var c in _res!.ChoferesFaltantes.ToList()) await Maestros.CrearChoferAsync(c, tipo);
+            await Analizar();
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+
+    private async Task AltaLugar(string nombre)
+    {
+        try
+        {
+            var l = await Maestros.CrearLugarAsync(nombre);
+            Snackbar.Add($"{l.Nombre} creado como {l.TipoMovimientoComoOrigen}. Podés cambiarlo en Lugares.", Severity.Info);
+            await Analizar();
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+
+    private async Task Confirmar()
+    {
+        if (_res is null) return;
+        _trabajando = true;
+        try
+        {
+            var (n, a) = await Importador.ConfirmarAsync(_res);
+            Snackbar.Add($"Importación lista: {n} viajes nuevos, {a} actualizados.", Severity.Success);
+            Nav.NavigateTo("pendientes");
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _trabajando = false; }
+    }
+
+    private void Cancelar()
+    {
+        _res = null;
+        _ruta = null;
+        _error = null;
+    }
+
+    private async Task DescargarTemplate()
+    {
+        var ruta = Archivos.GuardarExcel("Guardar template de viajes", $"Viajes_{DateTime.Today:yyyy-MM}.xlsx");
+        if (ruta is null) return;
+        try
+        {
+            await Plantilla.GenerarAsync(ruta);
+            Snackbar.Add("Template guardado.", Severity.Success, c => { c.Action = "Abrir"; c.OnClick = _ => { Archivos.AbrirArchivo(ruta); return Task.CompletedTask; }; });
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+}

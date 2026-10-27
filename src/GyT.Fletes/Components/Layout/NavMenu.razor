@@ -1,0 +1,135 @@
+@implements IDisposable
+@inject ViajesService Viajes
+@inject CartaPorteService Cartas
+@inject AppEvents Eventos
+@inject BackupService Backup
+@inject AuthService Auth
+@inject NavigationManager Nav
+
+<aside class="side">
+    @if (_sinLogo)
+    {
+        @* Respaldo si falta la imagen: el logo armado con CSS y el nombre del sistema *@
+        <div class="brand">
+            <div class="brand-logo">G&amp;T</div>
+            <div class="brand-text">
+                <span class="brand-name">Liquidación de Fletes</span>
+                <span class="brand-sub">G&amp;T Logística S.A.</span>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="brand brand-solo-logo">
+            <div class="brand-logo-marco">
+                <img src="img/logoGytYpf.png" alt="G&amp;T Logística S.A. · Liquidación de Fletes" title="Liquidación de Fletes · G&amp;T Logística S.A."
+                     class="brand-logo-img" @onerror="@(() => _sinLogo = true)" />
+            </div>
+        </div>
+    }
+    <div class="brand-stripe" aria-hidden="true"><span></span><span></span><span></span></div>
+
+    <nav class="nav" aria-label="Principal">
+        <NavLink class="nav-item" href="pendientes">
+            <MudIcon Icon="@Icons.Material.Outlined.ListAlt" Size="Size.Small" /><span>Pendientes</span>
+            @if (_pendientes > 0) { <span class="nav-badge num">@_pendientes</span> }
+        </NavLink>
+        <NavLink class="nav-item" href="isotanques">
+            <MudIcon Icon="@Icons.Material.Outlined.PropaneTank" Size="Size.Small" /><span>Isotanques</span>
+        </NavLink>
+        <NavLink class="nav-item" href="cartas">
+            <MudIcon Icon="@Icons.Material.Outlined.Description" Size="Size.Small" /><span>Cartas de porte</span>
+            @if (_cola > 0) { <span class="nav-badge num" title="Cartas en la cola de impresión">@_cola</span> }
+        </NavLink>
+        <NavLink class="nav-item" href="devoluciones">
+            <MudIcon Icon="@Icons.Material.Outlined.LocalCarWash" Size="Size.Small" /><span>Devoluciones</span>
+        </NavLink>
+        <NavLink class="nav-item" href="resumen">
+            <MudIcon Icon="@Icons.Material.Outlined.Summarize" Size="Size.Small" /><span>Cuánto llevamos</span>
+        </NavLink>
+        <NavLink class="nav-item" href="importar">
+            <MudIcon Icon="@Icons.Material.Outlined.UploadFile" Size="Size.Small" /><span>Importar viajes</span>
+        </NavLink>
+        <NavLink class="nav-item" href="liquidaciones">
+            <MudIcon Icon="@Icons.Material.Outlined.ReceiptLong" Size="Size.Small" /><span>Liquidaciones</span>
+        </NavLink>
+        <NavLink class="nav-item" href="tarifas">
+            <MudIcon Icon="@Icons.Material.Outlined.LocalOffer" Size="Size.Small" /><span>Tarifas</span>
+        </NavLink>
+    </nav>
+
+    <div class="nav-section">Maestros</div>
+    <nav class="nav" aria-label="Maestros">
+        <NavLink class="nav-item" href="transportistas">
+            <MudIcon Icon="@Icons.Material.Outlined.Business" Size="Size.Small" /><span>Transportistas</span>
+        </NavLink>
+        <NavLink class="nav-item" href="semis">
+            <MudIcon Icon="@Icons.Material.Outlined.LocalShipping" Size="Size.Small" /><span>Semis</span>
+        </NavLink>
+        <NavLink class="nav-item" href="tractores">
+            <MudIcon Icon="@Icons.Material.Outlined.AirportShuttle" Size="Size.Small" /><span>Tractores</span>
+        </NavLink>
+        <NavLink class="nav-item" href="aditivos">
+            <MudIcon Icon="@Icons.Material.Outlined.Science" Size="Size.Small" /><span>Aditivos</span>
+        </NavLink>
+        <NavLink class="nav-item" href="choferes">
+            <MudIcon Icon="@Icons.Material.Outlined.Badge" Size="Size.Small" /><span>Choferes</span>
+        </NavLink>
+        <NavLink class="nav-item" href="lugares">
+            <MudIcon Icon="@Icons.Material.Outlined.Place" Size="Size.Small" /><span>Lugares</span>
+        </NavLink>
+    </nav>
+
+    <div class="side-bottom">
+        <div class="backup-card @(Backup.UltimoError is null ? "" : "backup-error")">
+            <MudIcon Icon="@(Backup.UltimoError is null ? Icons.Material.Outlined.CloudDone : Icons.Material.Outlined.CloudOff)" Size="Size.Small" />
+            <div>
+                <span class="backup-title">Backup automático</span>
+                <span>@(Backup.UltimoError is not null ? "Falló el último backup" : Backup.UltimoBackup is { } f ? $"Último: {f:dd/MM HH:mm}" : "Todavía no se hizo")</span>
+            </div>
+        </div>
+        <div class="user-row">
+            <span class="user-name">@(Auth.UsuarioActual?.NombreCompleto ?? Auth.UsuarioActual?.NombreUsuario)</span>
+            <MudTooltip Text="Configuración">
+                <MudIconButton Icon="@Icons.Material.Outlined.Settings" Size="Size.Small" Class="side-icon" aria-label="Configuración" OnClick="@(() => Nav.NavigateTo("configuracion"))" />
+            </MudTooltip>
+            <MudTooltip Text="Cerrar sesión">
+                <MudIconButton Icon="@Icons.Material.Outlined.Logout" Size="Size.Small" Class="side-icon" aria-label="Cerrar sesión" OnClick="Salir" />
+            </MudTooltip>
+        </div>
+    </div>
+</aside>
+
+@code {
+    private int _pendientes, _cola;
+    private bool _sinLogo;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Eventos.DatosCambiaron += Refrescar;
+        Backup.Cambio += Redibujar;
+        _pendientes = await Viajes.ContarPendientesAsync();
+        _cola = await Cartas.ContarColaAsync();
+    }
+
+    private void Refrescar() => _ = InvokeAsync(async () =>
+    {
+        _pendientes = await Viajes.ContarPendientesAsync();
+        _cola = await Cartas.ContarColaAsync();
+        StateHasChanged();
+    });
+
+    private void Redibujar() => _ = InvokeAsync(StateHasChanged);
+
+    private void Salir()
+    {
+        Auth.Salir();
+        Nav.NavigateTo("/", replace: true);
+    }
+
+    public void Dispose()
+    {
+        Eventos.DatosCambiaron -= Refrescar;
+        Backup.Cambio -= Redibujar;
+    }
+}

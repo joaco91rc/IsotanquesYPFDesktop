@@ -1,0 +1,51 @@
+@typeparam TValue
+@*
+    Desplegable en el que también se puede escribir: filtra mientras se tipea (sin importar acentos, mayúsculas ni espacios),
+    Enter o Tab eligen la opción marcada y la flecha abre la lista completa. Reemplaza a MudSelect en toda la app.
+*@
+<MudAutocomplete T="ComboItem<TValue>" Value="Seleccionado" ValueChanged="Cambio" SearchFunc="Buscar"
+                 ToStringFunc="@(i => i?.Texto)" Label="@Label" HelperText="@HelperText" Placeholder="@Placeholder"
+                 Variant="@Variant" Margin="@Margin" Style="@Style" Class="@Class" ReadOnly="@ReadOnly" Disabled="@Disabled"
+                 Required="@Required" Error="@Error" ErrorText="@ErrorText" Clearable="@(Clearable && !ReadOnly)"
+                 Strict="false" OpenOnFocus="true" SelectValueOnTab="true" CoerceText="true" ResetValueOnEmptyText="true"
+                 MaxItems="null" DebounceInterval="50" ShowProgressIndicator="false"
+                 Adornment="Adornment.End" AdornmentIcon="@Icons.Material.Filled.ArrowDropDown" />
+
+@code {
+    [Parameter] public TValue? Value { get; set; }
+    [Parameter] public EventCallback<TValue?> ValueChanged { get; set; }
+    [Parameter, EditorRequired] public IEnumerable<ComboItem<TValue>> Items { get; set; } = [];
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public string? HelperText { get; set; }
+    [Parameter] public string? Placeholder { get; set; } = "Escribí para buscar";
+    [Parameter] public Variant Variant { get; set; } = Variant.Outlined;
+    [Parameter] public Margin Margin { get; set; } = Margin.None;
+    [Parameter] public string? Style { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool Required { get; set; }
+    [Parameter] public bool Error { get; set; }
+    [Parameter] public string? ErrorText { get; set; }
+    [Parameter] public bool Clearable { get; set; }
+
+    private ComboItem<TValue>? Seleccionado =>
+        Value is null ? null : Items.FirstOrDefault(i => EqualityComparer<TValue>.Default.Equals(i.Value, Value));
+
+    private Task Cambio(ComboItem<TValue>? item) => ValueChanged.InvokeAsync(item is null ? default : item.Value);
+
+    private Task<IEnumerable<ComboItem<TValue>>> Buscar(string? texto, CancellationToken _)
+    {
+        if (string.IsNullOrWhiteSpace(texto) || Seleccionado?.Texto == texto)
+            return Task.FromResult(Items);
+        var k = Clave(texto);
+        // Primero los que empiezan con lo escrito, después los que lo contienen.
+        var lista = Items.Select(i => (i, c: Clave(i.Texto)))
+            .Where(x => x.c.Contains(k))
+            .OrderBy(x => x.c.StartsWith(k) ? 0 : 1)
+            .Select(x => x.i);
+        return Task.FromResult(lista);
+    }
+
+    private static string Clave(string s) => Texto.Clave(s).Replace(" ", "");
+}

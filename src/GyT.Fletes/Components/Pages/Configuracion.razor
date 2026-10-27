@@ -1,0 +1,116 @@
+@page "/configuracion"
+@inject AppSettings Settings
+@inject BackupService Backup
+@inject IFileDialogService Archivos
+@inject IDialogService Dialogos
+@inject ISnackbar Snackbar
+
+<PageHeader Crumb="Configuración" Titulo="Configuración" Subtitulo="Ajustes de este puesto. Se guardan en la carpeta de datos de la app." />
+
+<div class="split" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)">
+    <section class="card pad stack">
+        <h2 style="margin: 0; font-size: 17px; font-weight: 800">Backup</h2>
+        <MudTextField T="string" @bind-Value="_carpeta" Label="Carpeta de backup" HelperText="Si está dentro de OneDrive, queda copiado en la nube." Variant="Variant.Outlined" />
+        <MudNumericField T="int" @bind-Value="_conservar" Label="Backups a conservar" Min="1" Max="365" Variant="Variant.Outlined" />
+        <div class="actions">
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.FolderOpen" OnClick="@(() => Archivos.AbrirCarpeta(_carpeta))">Abrir carpeta</MudButton>
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Backup" OnClick="HacerBackup">Hacer backup ahora</MudButton>
+        </div>
+        @if (Backup.UltimoError is not null)
+        {
+            <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>Último backup con error: @Backup.UltimoError</span></div>
+        }
+        else if (Backup.UltimoBackup is { } f)
+        {
+            <span class="muted small">Último backup: @f.ToString("dd/MM/yyyy HH:mm")</span>
+        }
+    </section>
+
+    <section class="card pad stack">
+        <h2 style="margin: 0; font-size: 17px; font-weight: 800">Liquidación</h2>
+        <MudNumericField T="double" @bind-Value="_iva" Label="IVA por defecto (%)" Min="0" Max="100" Variant="Variant.Outlined" />
+        <MudNumericField T="int" @bind-Value="_dias" Label="Avisar si la salida tiene más de (días)" HelperText="Detecta fechas mal tipeadas, como 22/02 en lugar de 22/09." Min="1" Variant="Variant.Outlined" />
+        <h2 style="margin: 8px 0 0; font-size: 17px; font-weight: 800">Usuario</h2>
+        <div><MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Key" OnClick="CambiarPassword">Cambiar contraseña</MudButton></div>
+    </section>
+</div>
+
+<TalonariosCard />
+
+<section class="card pad stack">
+    <h2 style="margin: 0; font-size: 17px; font-weight: 800">Carta de porte (remito preimpreso)</h2>
+    @{ var c = Settings.CartaPorte; }
+    <MudGrid Spacing="2">
+        <MudItem xs="12"><span class="muted small">Destinatario ("Señor/es") y datos fijos que se imprimen en todas las cartas.</span></MudItem>
+        <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="c.Senores" Label="Señor/es" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="c.Nombre" Label="Nombre" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="c.Cuit" Label="C.U.I.T." Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="c.Domicilio" Label="Domicilio" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12" sm="3"><MudTextField T="string" @bind-Value="c.Localidad" Label="Localidad" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="6" sm="3"><MudTextField T="string" @bind-Value="c.CodigoPostal" Label="C.P." Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="6" sm="3"><MudTextField T="string" @bind-Value="c.Provincia" Label="Provincia" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12" sm="3"><MudTextField T="string" @bind-Value="c.Telefono" Label="Teléfono" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12" sm="3"><MudTextField T="string" @bind-Value="c.CondicionIva" Label="Cond. I.V.A." Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12" sm="3"><MudNumericField T="int" @bind-Value="c.Copias" Label="Copias por carta" Min="1" Max="6" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="c.TransportistaNombre" Label="Transportista (Nombre)" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="c.LugarCargaDevolucion" Label="Lugar de carga en las devoluciones" Variant="Variant.Outlined" /></MudItem>
+    </MudGrid>
+        <h2 style="margin: 8px 0 0; font-size: 17px; font-weight: 800">Cargas de puerto (las hace un tercero)</h2>
+    <MudGrid Spacing="2">
+        <MudItem xs="12"><span class="muted small">Se precargan al tocar "Completar viaje" (chofer de Carvet). Tienen que existir en Choferes, Tractores y Semis.</span></MudItem>
+        <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="Settings.CargasPuerto.Chofer" Label="Chofer" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="Settings.CargasPuerto.Tractor" Label="Tractor (patente)" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="Settings.CargasPuerto.Semi" Label="Semi (patente)" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12"><MudTextField T="string" @bind-Value="Settings.CargasPuerto.TerminalesSinDefecto" Label="Terminales donde NO se precargan" Variant="Variant.Outlined"
+                                       HelperText="Separadas por coma. En estas terminales el viaje lo hace G&T: el chofer, tractor y semi quedan vacíos para elegirlos." /></MudItem>
+    </MudGrid>
+    <span class="muted small">El domicilio de Exologística, CILE y los lugares de devolución se carga en Lugares. La calibración se ajusta desde la pantalla de impresión.</span>
+</section>
+
+<div class="card pad" style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap">
+    <span class="muted small">Base de datos: <span style="font-family: var(--mono)">@AppPaths.DatabaseFile</span></span>
+    <div class="actions">
+        <MudButton Variant="Variant.Text" OnClick="@(() => Archivos.AbrirCarpeta(AppPaths.DataFolder))">Abrir carpeta de datos</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Guardar">Guardar cambios</MudButton>
+    </div>
+</div>
+
+@code {
+    private string _carpeta = "";
+    private int _conservar, _dias;
+    private double _iva;
+
+    protected override void OnInitialized()
+    {
+        _carpeta = Settings.CarpetaBackup;
+        _conservar = Settings.BackupsAConservar;
+        _dias = Settings.DiasAdvertenciaAntiguedad;
+        _iva = Settings.PorcentajeIva;
+    }
+
+    private void Guardar()
+    {
+        if (string.IsNullOrWhiteSpace(_carpeta)) { Snackbar.Add("Indicá una carpeta de backup.", Severity.Error); return; }
+        Settings.CarpetaBackup = _carpeta.Trim();
+        Settings.BackupsAConservar = _conservar;
+        Settings.DiasAdvertenciaAntiguedad = _dias;
+        Settings.PorcentajeIva = _iva;
+        Settings.Save();
+        Snackbar.Add("Configuración guardada.", Severity.Success);
+    }
+
+    private void HacerBackup()
+    {
+        Guardar();
+        if (Backup.Ejecutar("manual")) Snackbar.Add("Backup hecho.", Severity.Success);
+        else Snackbar.Add($"No se pudo hacer el backup: {Backup.UltimoError}", Severity.Error);
+    }
+
+    private async Task CambiarPassword()
+    {
+        var dlg = await Dialogos.ShowAsync<CambiarPasswordDialog>("Cambiar contraseña",
+            new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+        var r = await dlg.Result;
+        if (r is { Canceled: false }) Snackbar.Add("Contraseña actualizada.", Severity.Success);
+    }
+}

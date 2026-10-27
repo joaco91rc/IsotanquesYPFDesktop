@@ -1,0 +1,6 @@
+@page "/aditivos"
+@inject MaestrosService Maestros
+
+<AbmGenerico TItem="Aditivo" Titulo="Aditivos" Singular="aditivo"
+             Subtitulo="Lo que contiene cada isotanque. Si es carga peligrosa o requiere calentamiento, se avisa en Isotanques."
+             Cargar="@(() => Maestros.AditivosAsync())" Guardar="Maestros.GuardarAditivoAsync" />

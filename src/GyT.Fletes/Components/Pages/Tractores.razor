@@ -1,0 +1,6 @@
+@page "/tractores"
+@inject MaestrosService Maestros
+
+<AbmGenerico TItem="Tractor" Titulo="Tractores" Singular="tractor"
+             Subtitulo="Camiones de G&T y de subcontratados. Control interno: no cambia el importe ni sale en el Excel para YPF."
+             Cargar="@(() => Maestros.TractoresAsync())" Guardar="Maestros.GuardarTractorAsync" />

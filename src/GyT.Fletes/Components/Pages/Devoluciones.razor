@@ -1,0 +1,226 @@
+@page "/devoluciones"
+@inject IsotanquesService Isotanques
+@inject ExportYpfService Export
+@inject IFileDialogService Archivos
+@inject IDialogService Dialogos
+@inject ISnackbar Snackbar
+@inject AdjuntosService Adjuntos
+
+<PageHeader Crumb="Isotanques" Titulo="Devoluciones"
+            Subtitulo="Isotanques devueltos en un período con su Nº de reporte de lavadero y la foto. Completá lo que falta acá mismo y exportá para YPF.">
+    <Acciones>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.FolderZip"
+                   Disabled="@(_lista is null || ConFoto == 0)" OnClick="DescargarFotos">Excel + fotos (.zip)</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
+                   Disabled="@(_lista is null || _lista.Count == 0)" OnClick="Exportar">Exportar para YPF</MudButton>
+    </Acciones>
+</PageHeader>
+
+<section class="card pad" aria-label="Período">
+    <div style="display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap">
+        <div style="width: 180px"><FechaInput Fecha="_desde" FechaChanged="@(f => CambiarFecha(f, true))" Label="Devueltos desde" /></div>
+        <div style="width: 180px"><FechaInput Fecha="_hasta" FechaChanged="@(f => CambiarFecha(f, false))" Label="Hasta" /></div>
+        <MudButtonGroup Variant="Variant.Outlined" Size="Size.Small" Style="margin-top: 10px">
+            <MudButton OnClick="@(() => Rango(0))">Este mes</MudButton>
+            <MudButton OnClick="@(() => Rango(-1))">Mes anterior</MudButton>
+            <MudButton OnClick="@(() => Ultimos(7))">Últimos 7 días</MudButton>
+        </MudButtonGroup>
+        <MudSwitch T="bool" @bind-Value="_soloSinLavadero" Color="Color.Primary" Label="Solo los que no tienen Nº de lavadero" Style="margin-top: 8px" />
+    </div>
+</section>
+
+@if (_lista is null)
+{
+    <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+}
+else
+{
+    <section class="grid4" aria-label="Resumen del período">
+        <Kpi Etiqueta="Devueltos" Valor="@_lista.Count.ToString()" Icono="@Icons.Material.Outlined.AssignmentReturned" Tono="rojo"
+             Detalle="@($"{_desde:dd/MM/yyyy} al {_hasta:dd/MM/yyyy}")" />
+        <Kpi Etiqueta="Con Nº de lavadero" Valor="@ConLavadero.ToString()" Icono="@Icons.Material.Outlined.LocalCarWash" Tono="verde"
+             Detalle="@($"{ConFoto} con foto adjunta")" />
+        <Kpi Etiqueta="Sin Nº de lavadero" Valor="@((_lista.Count - ConLavadero).ToString())" Icono="@Icons.Material.Outlined.PendingActions"
+             Tono="@(_lista.Count - ConLavadero > 0 ? "amb" : "gris")" Detalle="Cargalo en la última columna" />
+        <Kpi Etiqueta="Lugares de devolución" Valor="@(_lista.Select(c => c.LugarDevolucionId).Distinct().Count().ToString())" Icono="@Icons.Material.Outlined.Place" Tono="gris"
+             Detalle="@string.Join(" · ", _lista.GroupBy(c => c.LugarDevolucion?.Nombre ?? "—").Select(g => $"{g.Key} {g.Count()}"))" />
+    </section>
+
+    <section class="card" aria-label="Isotanques devueltos">
+        <div class="card-head">
+            <h2>Isotanques devueltos · @Filtrados.Count()</h2>
+            <MudTextField T="string" @bind-Value="_buscar" Placeholder="Buscar isotanque, producto, carta o lavadero" Immediate="true" Clearable="true"
+                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" Variant="Variant.Outlined"
+                          Margin="Margin.Dense" Style="max-width: 320px" />
+        </div>
+        <MudTable T="IsotanqueCiclo" Items="Filtrados" Hover="true" Elevation="0" Class="tabla" Dense="true" RowsPerPage="100">
+            <HeaderContent>
+                <MudTh>Devuelto</MudTh><MudTh>Isotanque</MudTh><MudTh>Producto</MudTh><MudTh>Planta</MudTh>
+                <MudTh>Salió vacío</MudTh><MudTh>Lugar de devolución</MudTh><MudTh>Carta de porte</MudTh><MudTh>Nº reporte lavadero</MudTh><MudTh>Foto</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd Class="num" Style="white-space: nowrap">@context.FechaDevuelto?.ToString("dd/MM/yyyy")</MudTd>
+                <MudTd>
+                    <MudTooltip Text="Corregir datos">
+                        <span class="patente" style="cursor: pointer" role="button" tabindex="0" @onclick="@(() => Corregir(context))">@context.Isotanque</span>
+                    </MudTooltip>
+                </MudTd>
+                <MudTd>
+                    <span style="font-weight: 600; font-size: 13px">@context.Aditivo?.Nombre</span>
+                    @if (context.Interno is { } i) { <span class="muted small" style="margin-left: 6px">@i</span> }
+                </MudTd>
+                <MudTd>@context.Planta?.Nombre</MudTd>
+                <MudTd Class="num">@context.FechaSalidaVacio?.ToString("dd/MM")</MudTd>
+                <MudTd>@context.LugarDevolucion?.Nombre</MudTd>
+                <MudTd><span style="font-family: var(--mono)">@context.CartaPorteDevolucion</span></MudTd>
+                <MudTd Style="min-width: 170px">
+                    <MudTextField T="string" Value="@context.ReporteLavadero" ValueChanged="@(v => GuardarLavadero(context, v))"
+                                  Placeholder="Cargar Nº" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Adornment="@(context.ReporteLavadero is null ? Adornment.None : Adornment.End)"
+                                  AdornmentIcon="@Icons.Material.Outlined.CheckCircle" AdornmentColor="Color.Success" />
+                </MudTd>
+                <MudTd>
+                    @{ var fotos = _fotos.GetValueOrDefault(context.Id); }
+                    <MudTooltip Text="@TextoFoto(fotos)">
+                        <MudBadge Content="@fotos" Visible="@(fotos > 1)" Color="Color.Primary" Overlap="true">
+                            <MudIconButton Icon="@(fotos > 0 ? Icons.Material.Filled.Photo : Icons.Material.Outlined.AddAPhoto)"
+                                           Color="@(fotos > 0 ? Color.Success : Color.Default)" Size="Size.Small"
+                                           aria-label="Foto del reporte de lavadero" OnClick="@(() => Fotos(context))" />
+                        </MudBadge>
+                    </MudTooltip>
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <span class="muted">@(_lista.Count == 0 ? "No hay isotanques devueltos en esas fechas." : "Todos los devueltos del período tienen Nº de lavadero.")</span>
+            </NoRecordsContent>
+            <PagerContent><MudTablePager HideRowsPerPage="true" InfoFormat="{first_item}-{last_item} de {all_items}" /></PagerContent>
+        </MudTable>
+    </section>
+}
+
+@code {
+    private List<IsotanqueCiclo>? _lista;
+    private DateOnly _desde, _hasta;
+    private bool _soloSinLavadero;
+    private string? _buscar;
+
+    private Dictionary<int, int> _fotos = [];
+    private HashSet<int> ConFotoIds => _fotos.Where(kv => kv.Value > 0).Select(kv => kv.Key).ToHashSet();
+    private int ConFoto => _lista?.Count(c => _fotos.GetValueOrDefault(c.Id) > 0) ?? 0;
+
+    private static string TextoFoto(int n) => n switch
+    {
+        0 => "Adjuntar la foto del reporte",
+        1 => "Ver la foto del reporte",
+        _ => $"Ver las {n} fotos del reporte"
+    };
+
+    private int ConLavadero => _lista?.Count(c => c.ReporteLavadero is not null) ?? 0;
+
+    private IEnumerable<IsotanqueCiclo> Filtrados => (_lista ?? [])
+        .Where(c => !_soloSinLavadero || c.ReporteLavadero is null)
+        .Where(c => string.IsNullOrWhiteSpace(_buscar) || Coincide(c, _buscar!));
+
+    private static bool Coincide(IsotanqueCiclo c, string q) =>
+        new[] { c.Isotanque, c.Aditivo?.Nombre, c.Interno, c.CartaPorteDevolucion, c.ReporteLavadero, c.LugarDevolucion?.Nombre }
+            .Any(x => x?.Contains(q.Trim(), StringComparison.OrdinalIgnoreCase) == true);
+
+    protected override async Task OnInitializedAsync() => await Rango(0);
+
+    /// <summary>Mes calendario: 0 = este mes, -1 = el anterior.</summary>
+    private async Task Rango(int meses)
+    {
+        var hoy = DateOnly.FromDateTime(DateTime.Today);
+        _desde = new DateOnly(hoy.Year, hoy.Month, 1).AddMonths(meses);
+        _hasta = _desde.AddMonths(1).AddDays(-1);
+        await Cargar();
+    }
+
+    private async Task Ultimos(int dias)
+    {
+        _hasta = DateOnly.FromDateTime(DateTime.Today);
+        _desde = _hasta.AddDays(-(dias - 1));
+        await Cargar();
+    }
+
+    private async Task CambiarFecha(DateOnly? f, bool esDesde)
+    {
+        if (f is not { } d) return;
+        if (esDesde) _desde = d; else _hasta = d;
+        if (_hasta < _desde) { Snackbar.Add("La fecha \"hasta\" no puede ser anterior a \"desde\".", Severity.Warning); return; }
+        await Cargar();
+    }
+
+    private async Task Cargar()
+    {
+        _lista = await Isotanques.DevueltosAsync(_desde, _hasta);
+        _fotos = await Adjuntos.ContarAsync(_lista.Select(c => c.Id));
+    }
+
+    private async Task Fotos(IsotanqueCiclo c)
+    {
+        var p = new DialogParameters<FotosLavaderoDialog> { { x => x.Ciclo, c } };
+        var dlg = await Dialogos.ShowAsync<FotosLavaderoDialog>($"Reporte de lavadero · {c.Isotanque}", p,
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        if (await dlg.Result is { Canceled: false, Data: int n }) _fotos[c.Id] = n;
+    }
+
+    private async Task DescargarFotos()
+    {
+        var ruta = Archivos.GuardarZip("Reporte de devoluciones con fotos del lavadero", $"Devoluciones_GyT_{_desde:yyyy-MM-dd}_al_{_hasta:yyyy-MM-dd}.zip");
+        if (ruta is null) return;
+        try
+        {
+            // Adentro va también el Excel del reporte: a YPF se le manda un solo archivo.
+            var visibles = Filtrados.ToList();
+            var carpetaTmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "GyTFletes", Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(carpetaTmp);
+            var excel = System.IO.Path.Combine(carpetaTmp, $"Devoluciones_GyT_{_desde:yyyy-MM-dd}_al_{_hasta:yyyy-MM-dd}.xlsx");
+            Export.ExportarDevoluciones(visibles, _desde, _hasta, excel, ConFotoIds);
+            var n = await Adjuntos.ExportarZipAsync(visibles, ruta, excel);
+            var sinFoto = visibles.Count(c => !ConFotoIds.Contains(c.Id));
+            Snackbar.Add($"Listo: el Excel y {n} {(n == 1 ? "foto" : "fotos")} en el .zip." + (sinFoto > 0 ? $" Ojo: {sinFoto} sin foto." : ""),
+                sinFoto > 0 ? Severity.Warning : Severity.Success,
+                c => { c.Action = "Abrir carpeta"; c.OnClick = _ => { Archivos.AbrirCarpeta(System.IO.Path.GetDirectoryName(ruta)!); return Task.CompletedTask; }; });
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+
+    private async Task GuardarLavadero(IsotanqueCiclo c, string? valor)
+    {
+        try
+        {
+            await Isotanques.GuardarReporteLavaderoAsync(c.Id, valor);
+            c.ReporteLavadero = Texto.Limpio(valor)?.ToUpperInvariant();
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+
+    private async Task Corregir(IsotanqueCiclo c)
+    {
+        var p = new DialogParameters<EditarIsotanqueDialog> { { x => x.Ciclo, c } };
+        var dlg = await Dialogos.ShowAsync<EditarIsotanqueDialog>($"Corregir isotanque {c.Isotanque}", p,
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        if (await dlg.Result is { Canceled: false })
+        {
+            Snackbar.Add("Datos corregidos.", Severity.Success);
+            await Cargar();
+        }
+    }
+
+    private void Exportar()
+    {
+        if (_lista is null || _lista.Count == 0) return;
+        var ruta = Archivos.GuardarExcel("Reporte de devoluciones para YPF", $"Devoluciones_GyT_{_desde:yyyy-MM-dd}_al_{_hasta:yyyy-MM-dd}.xlsx");
+        if (ruta is null) return;
+        try
+        {
+            // Se exporta lo que se ve (respeta el buscador y el filtro "solo sin Nº").
+            Export.ExportarDevoluciones(Filtrados.ToList(), _desde, _hasta, ruta, ConFotoIds);
+            Archivos.AbrirArchivo(ruta);
+            var faltan = _lista.Count - ConLavadero;
+            if (faltan > 0) Snackbar.Add($"Ojo: {faltan} isotanque(s) sin Nº de lavadero (quedan marcados en amarillo).", Severity.Warning);
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+}

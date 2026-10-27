@@ -1,0 +1,351 @@
+@page "/isotanques"
+@implements IDisposable
+@inject IsotanquesService Isotanques
+@inject AppEvents Eventos
+@inject IDialogService Dialogos
+@inject ISnackbar Snackbar
+@inject NavigationManager Nav
+@inject ColaImpresionCartas Cola
+
+<PageHeader Crumb="Isotanques" Titulo="Isotanques"
+            Subtitulo="Dónde está cada isotanque y qué paso sigue. Las cartas de porte de retiro y devolución crean solas los viajes a liquidar.">
+    <Acciones>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Science" Href="aditivos">Aditivos</MudButton>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.FactCheck" Href="isotanques/playa">Control de playa</MudButton>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.AssignmentReturn" OnClick="@(() => CartasEnLote(false))">Cartas de devolución</MudButton>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Print" OnClick="@(() => CartasEnLote(true))">Cartas del pedido</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.MarkEmailRead" OnClick="CargarPedido">Cargar pedido semanal</MudButton>
+    </Acciones>
+</PageHeader>
+
+@if (_ciclos is null)
+{
+    <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+}
+else
+{
+    <section class="grid4" aria-label="Isotanques por ubicación">
+        <Kpi Etiqueta="A retirar en origen" Valor="@Contar(EstadosIsotanque.ARetirar).ToString()" Icono="@Icons.Material.Outlined.Inventory2" Tono="gris"
+             Detalle="@($"{_ciclos.Count(c => c.Estado == EstadosIsotanque.ARetirar && c.CartaPorteRetiro is null)} sin carta de porte")" />
+        <Kpi Etiqueta="Llenos en playa" Valor="@Contar(EstadosIsotanque.LlenoPlaya).ToString()" Icono="@Icons.Material.Outlined.LocalShipping" Tono="naranja"
+             Detalle="Esperando entrar a planta" />
+        <Kpi Etiqueta="En planta descargando" Valor="@Contar(EstadosIsotanque.EnPlanta).ToString()" Icono="@Icons.Material.Outlined.Factory" Tono="rojo"
+             Detalle="@string.Join(" · ", _ciclos.Where(c => c.Estado == EstadosIsotanque.EnPlanta).GroupBy(c => c.Planta?.Nombre ?? "—").Select(g => $"{g.Key} {g.Count()}"))" />
+        <Kpi Etiqueta="Vacíos en playa" Valor="@VaciosEnPlaya.Count().ToString()" Icono="@Icons.Material.Outlined.AssignmentReturn" Tono="amb"
+             Detalle="@($"{Contar(EstadosIsotanque.VacioPlaya)} sin pedir · {Contar(EstadosIsotanque.DevolucionSolicitada)} pedidos · {Contar(EstadosIsotanque.DevolucionProgramada)} con fecha")" />
+    </section>
+
+    <section class="card" aria-label="Listado de isotanques">
+        <div class="card-head">
+            <MudToggleGroup T="string" @bind-Value="_filtro" Color="Color.Primary" Size="Size.Small" CheckMark="false" Rounded="true">
+                <MudToggleItem Value="@("activos")" Text="@($"En curso · {_ciclos.Count(c => c.Estado != EstadosIsotanque.Devuelto)}")" />
+                <MudToggleItem Value="@(EstadosIsotanque.ARetirar)" Text="A retirar" />
+                <MudToggleItem Value="@(EstadosIsotanque.LlenoPlaya)" Text="Llenos en playa" />
+                <MudToggleItem Value="@(EstadosIsotanque.EnPlanta)" Text="En planta" />
+                <MudToggleItem Value="@("vacios")" Text="Vacíos en playa" />
+                <MudToggleItem Value="@(EstadosIsotanque.Devuelto)" Text="Devueltos (30 días)" />
+            </MudToggleGroup>
+            <MudTextField T="string" @bind-Value="_buscar" Placeholder="Buscar isotanque, producto, interno o carta de porte" Immediate="true" Clearable="true"
+                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" Variant="Variant.Outlined"
+                          Margin="Margin.Dense" Style="max-width: 320px" />
+        </div>
+        <MudTable T="IsotanqueCiclo" Items="Filtrados" Hover="true" Elevation="0" Class="tabla" RowsPerPage="50">
+            <HeaderContent>
+                <MudTh>Isotanque</MudTh><MudTh>Aditivo</MudTh><MudTh>Estado</MudTh>
+                <MudTh>Carta de porte</MudTh><MudTh>Pedido</MudTh><MudTh>Retiro</MudTh><MudTh>Entró a YPF</MudTh><MudTh>Dónde / cuándo</MudTh>
+                <MudTh Class="right">Días</MudTh><MudTh Class="right">Siguiente paso</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd>
+                    <MudTooltip Text="Corregir datos">
+                        <span class="patente" style="cursor: pointer" role="button" tabindex="0" @onclick="@(() => Corregir(context))">@context.Isotanque</span>
+                    </MudTooltip>
+                </MudTd>
+                <MudTd>
+                    <span style="font-weight: 600; font-size: 13px">@context.Aditivo?.Nombre</span>
+                    @if (context.Aditivo?.CargaPeligrosa == true) { <span class="chip chip-error" style="margin-left: 6px"><MudIcon Icon="@Icons.Material.Outlined.Warning" />Peligrosa</span> }
+                    @if (context.Aditivo?.RequiereCalentamiento == true) { <span class="chip chip-eventual" style="margin-left: 6px"><MudIcon Icon="@Icons.Material.Outlined.LocalFireDepartment" />Calienta</span> }
+                </MudTd>
+                <MudTd><span class="chip @ChipEstado(context.Estado)">@context.Estado</span></MudTd>
+                <MudTd Style="white-space: nowrap">
+                    @* Retiro siempre; la de devolución aparece cuando el isotanque ya salió vacío. Sin número asignado: "Pendiente". *@
+                    <div style="display: grid; grid-template-columns: auto auto; column-gap: 6px; row-gap: 2px; align-items: center">
+                        <span class="muted small">Ret.</span>
+                        @if (context.CartaPorteRetiro is { } r) { <span class="num" style="font-weight: 800">@r</span> }
+                        else { <span class="chip chip-warn" style="justify-self: start">Pendiente</span> }
+                        @if (EnDevolucion(context))
+                        {
+                            <span class="muted small">Dev.</span>
+                            @if (context.CartaPorteDevolucion is { } d) { <span class="num" style="font-weight: 800">@d</span> }
+                            else { <span class="chip chip-warn" style="justify-self: start">Pendiente</span> }
+                        }
+                    </div>
+                </MudTd>
+                <MudTd Class="num" Style="white-space: nowrap">@context.FechaPedido.ToString("dd/MM")</MudTd>
+                <MudTd Style="white-space: nowrap">
+                    @if (context.FechaRetiro is { } fr)
+                    {
+                        <span class="num">@fr.ToString("dd/MM")</span>
+                        @if (fr < context.FechaPedido)
+                        {
+                            <MudTooltip Text="@($"Lo retiraron antes de la fecha del pedido ({context.FechaPedido:dd/MM})")">
+                                <span class="chip chip-eventual" style="margin-left: 6px">Adelantado</span>
+                            </MudTooltip>
+                        }
+                    }
+                    else { <span class="muted">—</span> }
+                </MudTd>
+                <MudTd Style="white-space: nowrap">
+                    @if (context.FechaIngresoPlanta is { } fi)
+                    {
+                        var dias = IsotanquesService.DiasPedidoAEntrada(context.FechaPedido, fi);
+                        <span class="num">@fi.ToString("dd/MM")</span>
+                        <MudTooltip Text="@(dias == 0 ? "Entró el día del pedido o antes: sin estadía" : $"{dias} {(dias == 1 ? "día" : "días")} desde el pedido: es lo que mide la estadía de la carta de retiro")">
+                            <span class="chip @(dias == 0 ? "chip-ok" : "chip-warn")" style="margin-left: 6px">@(dias == 0 ? "0 d" : $"+{dias} d")</span>
+                        </MudTooltip>
+                    }
+                    else { <span class="muted">—</span> }
+                </MudTd>
+                <MudTd Class="wrap"><span class="small">@Detalle(context)</span></MudTd>
+                <MudTd Class="right num">@Dias(context)</MudTd>
+                <MudTd Class="right" Style="white-space: nowrap">
+                    @if (IsotanquesService.ProximaAccion(context) is { } accion)
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => Paso(context, accion))">
+                            @IsotanquesService.Etiqueta(accion)
+                        </MudButton>
+                    }
+                    <MudMenu Icon="@Icons.Material.Outlined.MoreVert" Size="Size.Small" AriaLabel="Más opciones" Dense="true">
+                        <MudMenuItem OnClick="@(() => Corregir(context))">Corregir datos</MudMenuItem>
+                        <MudMenuItem OnClick="@(() => Historial(context))">Ver historial del isotanque</MudMenuItem>
+                        @if (context.CartaPorteRetiro is not null)
+                        {
+                            <MudMenuItem Href="@($"carta/{context.Id}/retiro")">Imprimir carta de retiro (@context.CartaPorteRetiro)</MudMenuItem>
+                        }
+                        @if (context.CartaPorteDevolucion is not null)
+                        {
+                            <MudMenuItem Href="@($"carta/{context.Id}/devolucion")">Imprimir carta de devolución (@context.CartaPorteDevolucion)</MudMenuItem>
+                        }
+                        @if (PuedeDeshacer(context))
+                        {
+                            <MudMenuItem OnClick="@(() => Deshacer(context))">Deshacer el último paso</MudMenuItem>
+                        }
+                        @if (context.Estado == EstadosIsotanque.ARetirar && context.CartaPorteRetiro is null)
+                        {
+                            <MudMenuItem OnClick="@(() => EliminarPedido(context))">Borrar pedido</MudMenuItem>
+                        }
+                        else
+                        {
+                            <MudMenuItem OnClick="@(() => EliminarCiclo(context))">Borrar isotanque y sus cartas</MudMenuItem>
+                        }
+                    </MudMenu>
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                @if (_ciclos.Count == 0)
+                {
+                    <div style="padding: 24px; text-align: center">
+                        <p style="margin: 0 0 12px">Todavía no hay isotanques cargados.</p>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CargarPedido">Cargar el pedido semanal de YPF</MudButton>
+                    </div>
+                }
+                else { <span class="muted">Ningún isotanque coincide con el filtro.</span> }
+            </NoRecordsContent>
+            <PagerContent><MudTablePager HideRowsPerPage="true" InfoFormat="{first_item}-{last_item} de {all_items}" /></PagerContent>
+        </MudTable>
+    </section>
+}
+
+@code {
+    private List<IsotanqueCiclo>? _ciclos;
+    private string _filtro = "activos";
+    private string? _buscar;
+    private static DateOnly Hoy => DateOnly.FromDateTime(DateTime.Today);
+
+    private static readonly string[] EstadosVacio =
+        [EstadosIsotanque.VacioPlaya, EstadosIsotanque.DevolucionSolicitada, EstadosIsotanque.DevolucionProgramada];
+
+    private IEnumerable<IsotanqueCiclo> VaciosEnPlaya => _ciclos!.Where(c => EstadosVacio.Contains(c.Estado));
+    private int Contar(string estado) => _ciclos!.Count(c => c.Estado == estado);
+
+    private IEnumerable<IsotanqueCiclo> Filtrados
+    {
+        get
+        {
+            IEnumerable<IsotanqueCiclo> q = _filtro switch
+            {
+                "activos" => _ciclos!.Where(c => c.Estado != EstadosIsotanque.Devuelto),
+                "vacios" => VaciosEnPlaya,
+                _ => _ciclos!.Where(c => c.Estado == _filtro)
+            };
+            if (!string.IsNullOrWhiteSpace(_buscar))
+                q = q.Where(c => c.Isotanque.Contains(_buscar, StringComparison.OrdinalIgnoreCase)
+                              || (c.Aditivo?.Nombre.Contains(_buscar, StringComparison.OrdinalIgnoreCase) ?? false)
+                              || (c.CartaPorteRetiro?.Contains(_buscar, StringComparison.OrdinalIgnoreCase) ?? false)
+                              || (c.Interno?.Contains(_buscar, StringComparison.OrdinalIgnoreCase) ?? false)
+                              || (c.CodigoYpf?.Contains(_buscar, StringComparison.OrdinalIgnoreCase) ?? false)
+                              || (c.CartaPorteDevolucion?.Contains(_buscar, StringComparison.OrdinalIgnoreCase) ?? false));
+            // Los que más tiempo llevan en su estado, primero.
+            return q.OrderBy(c => Array.IndexOf(EstadosIsotanque.Orden, c.Estado)).ThenBy(c => c.FechaEstadoActual);
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Eventos.DatosCambiaron += Refrescar;
+        await Cargar();
+    }
+
+    private async Task Cargar() => _ciclos = await Isotanques.ListarAsync();
+
+    private void Refrescar() => _ = InvokeAsync(async () => { await Cargar(); StateHasChanged(); });
+
+    private static string ChipEstado(string estado) => estado switch
+    {
+        EstadosIsotanque.ARetirar => "chip-skip",
+        EstadosIsotanque.LlenoPlaya => "chip-eventual",
+        EstadosIsotanque.EnPlanta => "chip-fix",
+        EstadosIsotanque.Devuelto => "chip-ok",
+        _ => "chip-warn"
+    };
+
+    /// <summary>Ya salió vacío de YPF: a partir de acá corresponde la carta de devolución.</summary>
+    private static bool EnDevolucion(IsotanqueCiclo c) =>
+        c.Estado is not (EstadosIsotanque.ARetirar or EstadosIsotanque.LlenoPlaya or EstadosIsotanque.EnPlanta);
+
+    // Pedido, retiro y entrada a YPF tienen su columna: acá queda solo dónde está y lo que falta.
+    private static string Detalle(IsotanqueCiclo c) => c.Estado switch
+    {
+        EstadosIsotanque.ARetirar when c.CartaPorteRetiro is null => "En Exologística · falta la carta de retiro",
+        EstadosIsotanque.ARetirar => $"En Exologística · va a {c.Planta?.Nombre}",
+        EstadosIsotanque.LlenoPlaya => $"En playa desde {c.FechaLlegadaPlaya:dd/MM} · va a {c.Planta?.Nombre}",
+        EstadosIsotanque.EnPlanta => $"En {c.Planta?.Nombre}",
+        EstadosIsotanque.VacioPlaya => $"Salió vacío de {c.Planta?.Nombre} el {c.FechaSalidaVacio:dd/MM} a las {c.HoraSalidaVacio:HH\\:mm}",
+        EstadosIsotanque.DevolucionSolicitada => $"Devolución pedida el {c.FechaSolicitudDevolucion:dd/MM}, esperando respuesta",
+        EstadosIsotanque.DevolucionProgramada => $"Se devuelve en {c.LugarDevolucion?.Nombre} el {c.FechaDevolucionProgramada:dd/MM}",
+        EstadosIsotanque.Devuelto => $"Devuelto en {c.LugarDevolucion?.Nombre} el {c.FechaDevuelto:dd/MM}",
+        _ => ""
+    };
+
+    /// <summary>Días en el estado actual. Si el pedido es para una fecha futura, todavía no corre.</summary>
+    private static string Dias(IsotanqueCiclo c)
+    {
+        if (c.Estado == EstadosIsotanque.Devuelto) return "—";
+        var d = Hoy.DayNumber - c.FechaEstadoActual.DayNumber;
+        return d < 0 ? "—" : d.ToString();
+    }
+
+    private static bool PuedeDeshacer(IsotanqueCiclo c) =>
+        c.Estado != EstadosIsotanque.ARetirar || c.CartaPorteRetiro is not null;
+
+    private async Task CargarPedido()
+    {
+        var dlg = await Dialogos.ShowAsync<PedidoSemanalDialog>("Pedido semanal de YPF",
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        var r = await dlg.Result;
+        if (r is { Canceled: false, Data: ResultadoPedido res })
+        {
+            var msg = $"{res.Nuevos} isotanques cargados.";
+            if (res.AditivosNuevos.Count > 0) msg += $" Aditivos nuevos: {string.Join(", ", res.AditivosNuevos)} (marcá en Aditivos si son peligrosos o calientan).";
+            if (res.Omitidos.Count > 0) msg += $" Omitidos: {string.Join("; ", res.Omitidos)}.";
+            Snackbar.Add(msg, res.Omitidos.Count > 0 ? Severity.Warning : Severity.Success, c => c.VisibleStateDuration = 10000);
+            await Cargar();
+        }
+    }
+
+    /// <summary>Genera e imprime de una vez las cartas de todo un pedido (o de varias devoluciones con el mismo lugar y fecha).</summary>
+    private async Task CartasEnLote(bool retiro)
+    {
+        var p = new DialogParameters<LoteCartasDialog> { { x => x.Retiro, retiro } };
+        var dlg = await Dialogos.ShowAsync<LoteCartasDialog>(retiro ? "Cartas de porte del pedido" : "Cartas de porte de devolución", p,
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        var r = await dlg.Result;
+        if (r is { Canceled: false, Data: ResultadoLoteCartas res })
+        {
+            if (res.Modo != ModoCarta.Imprimir)
+            {
+                Snackbar.Add(res.Modo == ModoCarta.Cola
+                    ? $"{res.Cartas.Count} cartas de porte en la cola de impresión."
+                    : $"{res.Cartas.Count} cartas de porte registradas sin imprimir.", Severity.Success);
+                await Cargar();
+                return;
+            }
+            Snackbar.Add($"{res.Cartas.Count} cartas de porte generadas.", Severity.Success);
+            Cola.Poner(res.Cartas);
+            Nav.NavigateTo("cartas/imprimir");
+        }
+    }
+
+    private async Task Paso(IsotanqueCiclo c, AccionCiclo accion)
+    {
+        var p = new DialogParameters<PasoCicloDialog> { { x => x.Ciclo, c }, { x => x.Accion, accion } };
+        var dlg = await Dialogos.ShowAsync<PasoCicloDialog>($"{c.Isotanque} · {IsotanquesService.Etiqueta(accion)}", p,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        var r = await dlg.Result;
+        if (r is { Canceled: false })
+        {
+            Snackbar.Add($"{c.Isotanque}: {IsotanquesService.Etiqueta(accion).ToLowerInvariant()} registrado.", Severity.Success);
+            // Recién generada la carta: directo a imprimirla (salvo que ya estuviera impresa por otro lado).
+            if (r.Data is ModoCarta modo && modo != ModoCarta.Imprimir)
+            {
+                if (modo == ModoCarta.Cola) Snackbar.Add("Carta agregada a la cola de impresión.", Severity.Info);
+                await Cargar();
+                return;
+            }
+            if (accion == AccionCiclo.CartaRetiro) { Nav.NavigateTo($"carta/{c.Id}/retiro"); return; }
+            if (accion == AccionCiclo.ProgramarDevolucion) { Nav.NavigateTo($"carta/{c.Id}/devolucion"); return; }
+            await Cargar();
+        }
+    }
+
+    private async Task Corregir(IsotanqueCiclo c)
+    {
+        var p = new DialogParameters<EditarIsotanqueDialog> { { x => x.Ciclo, c } };
+        var dlg = await Dialogos.ShowAsync<EditarIsotanqueDialog>($"Corregir {c.Isotanque}", p,
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        var r = await dlg.Result;
+        if (r is { Canceled: false })
+        {
+            Snackbar.Add("Datos corregidos. Sus viajes ya se recalcularon.", Severity.Success);
+            await Cargar();
+        }
+    }
+
+    private async Task Deshacer(IsotanqueCiclo c)
+    {
+        var ok = await Dialogos.ShowMessageBox("Deshacer el último paso",
+            $"{c.Isotanque} vuelve al estado anterior. Si el paso generó una carta de porte, el viaje se borra de Pendientes.",
+            yesText: "Deshacer", cancelText: "Cancelar");
+        if (ok != true) return;
+        try { await Isotanques.DeshacerAsync(c.Id); Snackbar.Add("Paso deshecho.", Severity.Success); await Cargar(); }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+
+    private async Task EliminarCiclo(IsotanqueCiclo c)
+    {
+        var cartas = string.Join(" y ", new[] { c.CartaPorteRetiro, c.CartaPorteDevolucion }.Where(x => x is not null));
+        var ok = await Dialogos.ShowMessageBox("Borrar isotanque",
+            $"Se borra el isotanque {c.Isotanque} de este pedido" + (cartas.Length > 0 ? $" y los viajes de las cartas {cartas} de Pendientes" : "") +
+            ". Usalo para corregir una carga equivocada.", yesText: "Borrar", cancelText: "Cancelar");
+        if (ok != true) return;
+        try { await Isotanques.EliminarCicloAsync(c.Id); Snackbar.Add($"{c.Isotanque} borrado.", Severity.Success); await Cargar(); }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+
+    private async Task EliminarPedido(IsotanqueCiclo c)
+    {
+        var ok = await Dialogos.ShowMessageBox("Borrar pedido", $"Se borra el pedido del isotanque {c.Isotanque}.", yesText: "Borrar", cancelText: "Cancelar");
+        if (ok != true) return;
+        try { await Isotanques.EliminarPedidoAsync(c.Id); await Cargar(); }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+
+    private async Task Historial(IsotanqueCiclo c)
+    {
+        var p = new DialogParameters<HistorialIsotanqueDialog> { { x => x.Isotanque, c.Isotanque } };
+        await Dialogos.ShowAsync<HistorialIsotanqueDialog>($"Historial de {c.Isotanque}", p,
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+    }
+
+    public void Dispose() => Eventos.DatosCambiaron -= Refrescar;
+}

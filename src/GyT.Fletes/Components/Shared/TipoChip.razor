@@ -1,0 +1,12 @@
+@if (Normal)
+{
+    <span class="chip chip-normal">Normal</span>
+}
+else
+{
+    <span class="chip chip-eventual">Eventual</span>
+}
+
+@code {
+    [Parameter] public bool Normal { get; set; }
+}

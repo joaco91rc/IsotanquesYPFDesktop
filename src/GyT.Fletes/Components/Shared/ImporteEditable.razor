@@ -1,0 +1,76 @@
+@* Importe que se corrige en la grilla: un clic lo convierte en un campo, Enter (o salir del campo) guarda, Esc cancela.
+   Acepta 847062,75 · 847.062,75 · $ 847.062 · 847062.75. Quien lo usa decide qué hacer con el valor (Guardar). *@
+@inject ISnackbar Snackbar
+
+@if (_editando)
+{
+    <input @ref="_input" class="importe-input num" value="@_texto" @oninput="@(e => _texto = e.Value?.ToString())"
+           @onkeydown="Tecla" @onblur="Salir" @onclick:stopPropagation="true" disabled="@_guardando" aria-label="@Etiqueta" />
+}
+else
+{
+    <span class="importe-editable num @Class" role="button" tabindex="0" title="Tocá para corregir el importe"
+          @onclick="Empezar" @onclick:stopPropagation="true" @onkeydown="@(e => e.Key == "Enter" ? Empezar() : Task.CompletedTask)">@Dinero.Fmt(Cent)</span>
+}
+
+@code {
+    [Parameter, EditorRequired] public long Cent { get; set; }
+    /// <summary>Recibe el importe nuevo en centavos. Si tira una excepción, el mensaje se muestra y el campo sigue abierto.</summary>
+    [Parameter, EditorRequired] public Func<long, Task> Guardar { get; set; } = default!;
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public string Etiqueta { get; set; } = "Importe";
+
+    private bool _editando, _guardando, _enfocar;
+    private string? _texto;
+    private ElementReference _input;
+
+    private Task Empezar()
+    {
+        _texto = (Cent / 100m).ToString("N2", Dinero.Ar);
+        _editando = _enfocar = true;
+        return Task.CompletedTask;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (!_enfocar) return;
+        _enfocar = false;
+        try { await _input.FocusAsync(); } catch { /* el campo ya se cerró */ }
+    }
+
+    private async Task Tecla(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await Confirmar();
+        else if (e.Key == "Escape") _editando = false;
+    }
+
+    private Task Salir() => _editando ? Confirmar() : Task.CompletedTask;
+
+    private async Task Confirmar()
+    {
+        if (_guardando) return;
+        if (!Leer(_texto, out var cent) || cent <= 0)
+        {
+            Snackbar.Add($"\"{_texto}\" no es un importe válido. Escribilo como 847062,75 o 847.062,75.", Severity.Warning);
+            return;
+        }
+        if (cent == Cent) { _editando = false; return; }
+        _guardando = true;
+        try
+        {
+            await Guardar(cent);
+            _editando = false;
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+        finally { _guardando = false; }
+    }
+
+    /// <summary>Como Dinero.TryParse, pero "847.062" (solo puntos de miles) se lee como 847062 y no como 847,06.</summary>
+    private static bool Leer(string? texto, out long cent)
+    {
+        var t = (texto ?? "").Replace("$", "").Replace(" ", "").Replace(" ", "").Trim();
+        if (!t.Contains(',') && (t.Count(ch => ch == '.') > 1 || System.Text.RegularExpressions.Regex.IsMatch(t, @"\.\d{3}$")))
+            t = t.Replace(".", "");
+        return Dinero.TryParse(t, out cent);
+    }
+}

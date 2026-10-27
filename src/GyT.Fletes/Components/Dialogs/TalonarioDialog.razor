@@ -1,0 +1,51 @@
+@inject TalonariosService Talonarios
+
+<MudDialog>
+    <DialogContent>
+        <div class="stack" style="padding-top: 4px">
+            <span class="muted small">Los datos están en el pie del remito: C.A.I., fecha de vencimiento y la numeración del talonario.</span>
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="7">
+                    <MudTextField T="string" @bind-Value="Talonario.Cai" Label="C.A.I." Variant="Variant.Outlined" Required="true" AutoFocus="true"
+                                  HelperText="14 números" MaxLength="20" />
+                </MudItem>
+                <MudItem xs="12" sm="5"><FechaInput @bind-Fecha="Talonario.Vencimiento" Label="Vence el" /></MudItem>
+                <MudItem xs="6"><MudNumericField T="int" @bind-Value="Talonario.Desde" Label="Número desde" Variant="Variant.Outlined" Min="1" HideSpinButtons="true" /></MudItem>
+                <MudItem xs="6"><MudNumericField T="int" @bind-Value="Talonario.Hasta" Label="Número hasta" Variant="Variant.Outlined" Min="1" HideSpinButtons="true" /></MudItem>
+                <MudItem xs="12"><MudTextField T="string" @bind-Value="Talonario.Observaciones" Label="Observaciones" Variant="Variant.Outlined" Placeholder="Ej. Imprenta Ricardo Alvarez, pedido de octubre" /></MudItem>
+            </MudGrid>
+            @if (Talonario.Hasta >= Talonario.Desde && Talonario.Desde > 0)
+            {
+                <span class="muted small">@(Talonario.Hasta - Talonario.Desde + 1) remitos.</span>
+            }
+            @if (_error is not null)
+            {
+                <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_error</span></div>
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialogo.Cancel())">Cancelar</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_guardando" OnClick="Guardar">Guardar</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    [Parameter] public Talonario Talonario { get; set; } = default!;
+    private string? _error;
+    private bool _guardando;
+
+    private async Task Guardar()
+    {
+        _error = null;
+        _guardando = true;
+        try
+        {
+            await Talonarios.GuardarAsync(Talonario);
+            Dialogo.Close(DialogResult.Ok(true));
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _guardando = false; }
+    }
+}

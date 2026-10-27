@@ -1,0 +1,86 @@
+@inject LiquidacionService Liquidaciones
+@inject IDialogService Dialogos
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <DialogContent>
+        @if (_datos is null)
+        {
+            <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+        }
+        else
+        {
+            @if (Editable)
+            {
+                <div class="banner banner-warn" style="margin-bottom: 12px">
+                    <MudIcon Icon="@Icons.Material.Outlined.Info" />
+                    <span>Si sacás un viaje, vuelve a Pendientes y entra en la próxima liquidación. Si ya exportaste el Excel, exportalo de nuevo.</span>
+                </div>
+            }
+            <MudTable T="Viaje" Items="_datos.Viajes" Elevation="0" Class="tabla" Hover="true" Dense="true" FixedHeader="true" Height="55vh">
+                <HeaderContent>
+                    <MudTh>Solapa</MudTh><MudTh>Fecha carga</MudTh><MudTh>Carta de porte</MudTh><MudTh>Semi</MudTh><MudTh>Ruta</MudTh><MudTh>Tipo</MudTh>
+                    <MudTh Class="right">Total</MudTh>
+                    @if (Editable) { <MudTh></MudTh> }
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd><span class="small muted">@(context.EsAbastecimiento ? "Abastecimiento" : "YPF")</span></MudTd>
+                    <MudTd><span class="num">@context.FechaSalidaYPF.ToString("dd/MM/yyyy")</span></MudTd>
+                    <MudTd><span class="num" style="font-weight: 600">@context.CartaPorte</span></MudTd>
+                    <MudTd><span class="patente">@context.Semi?.Patente</span></MudTd>
+                    <MudTd><span style="font-weight: 600; font-size: 13px">@context.Ruta</span></MudTd>
+                    <MudTd><TipoChip Normal="@(context.EsNormal == true)" /></MudTd>
+                    <MudTd Class="right num" Style="font-weight: 700">@Dinero.Fmt(context.TotalCalculadoCent)</MudTd>
+                    @if (Editable)
+                    {
+                        <MudTd Class="right">
+                            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.RemoveCircleOutline"
+                                       Disabled="_trabajando" OnClick="@(() => Quitar(context))">Sacar</MudButton>
+                        </MudTd>
+                    }
+                </RowTemplate>
+            </MudTable>
+            <div class="line strong" style="margin-top: 14px">
+                <span>@_datos.Viajes.Count viajes · total con IVA</span><span class="num">@Dinero.Fmt(_datos.TotalCent)</span>
+            </div>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Cerrar">Cerrar</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    [Parameter] public int LiquidacionId { get; set; }
+    [Parameter] public bool Editable { get; set; }
+
+    private DatosLiquidacion? _datos;
+    private bool _trabajando, _cambio;
+
+    protected override async Task OnInitializedAsync() => _datos = await Liquidaciones.DatosAsync(LiquidacionId);
+
+    private async Task Quitar(Viaje v)
+    {
+        var ok = await Dialogos.ShowMessageBox("Sacar viaje de la liquidación",
+            $"La carta de porte {v.CartaPorte} ({v.Ruta}) vuelve a Pendientes y entra en la próxima liquidación.",
+            yesText: "Sacar", cancelText: "Cancelar");
+        if (ok != true) return;
+        _trabajando = true;
+        try
+        {
+            await Liquidaciones.QuitarViajeAsync(LiquidacionId, v.Id);
+            _cambio = true;
+            Snackbar.Add($"Carta de porte {v.CartaPorte} devuelta a Pendientes.", Severity.Success);
+            _datos = await Liquidaciones.DatosAsync(LiquidacionId);
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Warning); }
+        finally { _trabajando = false; }
+    }
+
+    private void Cerrar()
+    {
+        if (_cambio) Dialogo.Close(DialogResult.Ok(true));
+        else Dialogo.Cancel();
+    }
+}

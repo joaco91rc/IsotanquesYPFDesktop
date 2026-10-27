@@ -1,0 +1,149 @@
+
+@typeparam TItem where TItem : class, new()
+@inject IDialogService Dialogos
+@inject ISnackbar Snackbar
+@inject AbmExcelService Excel
+@inject IFileDialogService Archivos
+@inject AbmOpcionesService Opciones
+
+
+<PageHeader Crumb="Maestros" Titulo="@Titulo" Subtitulo="@Subtitulo">
+    <Acciones>
+        @if (_tieneClave)
+        {
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Download" OnClick="Exportar">Exportar a Excel</MudButton>
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.UploadFile" OnClick="Importar">Importar Excel</MudButton>
+        }
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" OnClick="@(() => Editar(null))">
+            Agregar @Singular
+        </MudButton>
+    </Acciones>
+</PageHeader>
+
+<section class="card">
+    <div class="card-head">
+        <MudTextField T="string" @bind-Value="_filtro" Placeholder="Buscar" Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Outlined.Search" Variant="Variant.Outlined" Margin="Margin.Dense"
+                      Immediate="true" Clearable="true" Style="max-width: 320px" />
+        <span class="muted small num">@Filtrados.Count() de @_items.Count</span>
+    </div>
+    <MudTable T="TItem" Items="Filtrados" Hover="true" Elevation="0" Class="tabla clickable" Loading="_cargando"
+              OnRowClick="@(args => Editar(args.Item))" RowsPerPage="50">
+        <HeaderContent>
+            @foreach (var c in _campos)
+            {
+                <MudTh>@c.Meta.Etiqueta</MudTh>
+            }
+        </HeaderContent>
+        <RowTemplate>
+            @foreach (var c in _campos)
+            {
+                var valor = c.Prop.GetValue(context);
+                <MudTd DataLabel="@c.Meta.Etiqueta">
+                    @if (c.EsBool)
+                    {
+                        @if (valor is true)
+                        {
+                            <span class="chip chip-ok"><MudIcon Icon="@Icons.Material.Outlined.Check" />Sí</span>
+                        }
+                        else
+                        {
+                            <span class="muted">No</span>
+                        }
+                    }
+                    else if (c.Meta.Mono)
+                    {
+                        <span class="patente">@valor</span>
+                    }
+                    else
+                    {
+                        @valor
+                    }
+                </MudTd>
+            }
+        </RowTemplate>
+        <NoRecordsContent><span class="muted">No hay registros que coincidan.</span></NoRecordsContent>
+        <PagerContent><MudTablePager HideRowsPerPage="true" InfoFormat="{first_item}-{last_item} de {all_items}" /></PagerContent>
+    </MudTable>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Titulo { get; set; } = "";
+    [Parameter, EditorRequired] public string Singular { get; set; } = "";
+    [Parameter] public string? Subtitulo { get; set; }
+    [Parameter, EditorRequired] public Func<Task<List<TItem>>> Cargar { get; set; } = default!;
+    [Parameter, EditorRequired] public Func<TItem, Task> Guardar { get; set; } = default!;
+
+    private readonly List<AbmCampo> _campos = AbmCampo.De<TItem>();
+    private List<TItem> _items = [];
+    private string? _filtro;
+    private bool _cargando = true;
+    private bool _tieneClave => _campos.Any(c => c.Meta.Clave);
+
+    private IEnumerable<TItem> Filtrados => string.IsNullOrWhiteSpace(_filtro)
+        ? _items
+        : _items.Where(i => _campos.Any(c => c.Prop.GetValue(i)?.ToString()?.Contains(_filtro, StringComparison.OrdinalIgnoreCase) == true));
+
+    protected override async Task OnInitializedAsync() => await Recargar();
+
+    private async Task Recargar()
+    {
+        _cargando = true;
+        await Opciones.CargarAsync(_campos);   // desplegables que salen de la base (ej. transportistas)
+        _items = await Cargar();
+        _cargando = false;
+    }
+
+    private void Exportar()
+    {
+        var ruta = Archivos.GuardarExcel($"Exportar {Titulo}", $"{Titulo}_{DateTime.Today:yyyy-MM-dd}.xlsx");
+        if (ruta is null) return;
+        try
+        {
+            Excel.Exportar(ruta, Titulo, _items, _campos);
+            Snackbar.Add($"{Titulo} exportados. Podés editarlos en Excel y volver a importarlos.", Severity.Success,
+                c => { c.Action = "Abrir"; c.OnClick = _ => { Archivos.AbrirArchivo(ruta); return Task.CompletedTask; }; });
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+
+    private async Task Importar()
+    {
+        var ruta = Archivos.AbrirExcel($"Importar {Titulo}");
+        if (ruta is null) return;
+        List<FilaAbm<TItem>> filas;
+        try { filas = Excel.Analizar(ruta, _items, _campos); }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); return; }
+        if (filas.Count == 0) { Snackbar.Add("El archivo no tiene filas con datos.", Severity.Warning); return; }
+
+        var p = new DialogParameters<AbmImportDialog<TItem>> { { x => x.Filas, filas }, { x => x.Guardar, Guardar } };
+        var dlg = await Dialogos.ShowAsync<AbmImportDialog<TItem>>($"Importar {Titulo} · {System.IO.Path.GetFileName(ruta)}", p,
+            new DialogOptions { MaxWidth = MaxWidth.Large, FullWidth = true });
+        var r = await dlg.Result;
+        if (r is { Canceled: false, Data: int n })
+        {
+            Snackbar.Add($"{n} {(n == 1 ? Singular : Titulo.ToLowerInvariant())} importados.", Severity.Success);
+            await Recargar();
+        }
+    }
+
+    private async Task Editar(TItem? item)
+    {
+        var copia = item is null ? new TItem() : AbmCampo.Clonar(item);
+        var parametros = new DialogParameters<AbmEditDialog<TItem>>
+        {
+            { x => x.Item, copia },
+            { x => x.Campos, _campos },
+            { x => x.Guardar, Guardar }
+        };
+        var titulo = item is null ? $"Agregar {Singular}" : $"Editar {Singular}";
+        var dlg = await Dialogos.ShowAsync<AbmEditDialog<TItem>>(titulo, parametros,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        var res = await dlg.Result;
+        if (res is { Canceled: false })
+        {
+            Snackbar.Add("Cambios guardados.", Severity.Success);
+            await Recargar();
+        }
+    }
+}

@@ -1,0 +1,198 @@
+@page "/tarifas"
+@inject TarifaService Tarifas
+@inject IDialogService Dialogos
+@inject ISnackbar Snackbar
+
+<PageHeader Crumb="Tarifas" Titulo="Tarifario"
+            Subtitulo="Cada vigencia rige desde su fecha hasta que se cargue la siguiente. Para corregir un importe, tocalo en la grilla: Enter guarda, Esc cancela.">
+    <Acciones>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Add" OnClick="NuevaVigencia">Nueva vigencia (+%)</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.UploadFile" Href="tarifas/importar">Importar Excel del mail</MudButton>
+    </Acciones>
+</PageHeader>
+
+@if (_vigencias is null)
+{
+    <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+}
+else
+{
+    <div class="split-left">
+        <aside aria-label="Histórico de vigencias">
+            <div class="nav-section" style="color: var(--muted); padding: 0 0 10px">Histórico de vigencias</div>
+            <div class="vig-list">
+                @foreach (var v in _vigencias)
+                {
+                    <button type="button" class="vig-btn @(v.Id == _sel ? "on" : "")" aria-pressed="@(v.Id == _sel ? "true" : "false")" @onclick="@(() => Elegir(v.Id))">
+                        <span class="vig-top">
+                            <span class="vig-name">@v.Nombre</span>
+                            @if (v.Vigente) { <span class="chip chip-ok">Vigente</span> }
+                            else if (v.FechaDesde > DateOnly.FromDateTime(DateTime.Today)) { <span class="chip chip-eventual">Futura</span> }
+                        </span>
+                        <span class="vig-sub">Desde @v.FechaDesde.ToString("dd/MM/yyyy") · <span class="num">@(v.VariacionPct is { } p ? Dinero.Pct(p) : "carga inicial")</span></span>
+                    </button>
+                }
+            </div>
+        </aside>
+
+        @if (_detalle is not null)
+        {
+            <div class="stack" style="gap: 20px">
+                <section class="card" aria-label="Rutas de la vigencia">
+                    <div class="card-head">
+                        <div>
+                            <h2 style="font-size: 18px">@_detalle.Vigencia.Nombre · rutas</h2>
+                            <span class="muted small">@(_detalle.AnteriorNombre is null ? "Primera vigencia cargada" : $"Comparado con {_detalle.AnteriorNombre}")@(_detalle.Vigencia.Origen is null ? "" : $" · {_detalle.Vigencia.Origen}")</span>
+                        </div>
+                        <div class="actions">
+                            <MudToggleGroup T="string" Value="_lista" ValueChanged="CambiarLista" Color="Color.Primary" Size="Size.Small" CheckMark="false" Rounded="true">
+                                <MudToggleItem Value="@("YPF")" Text="YPF · Normal" />
+                                <MudToggleItem Value="@("GYT")" Text="GYT · Eventual" />
+                            </MudToggleGroup>
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Add" OnClick="NuevaVigencia">Nueva (+%)</MudButton>
+                            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.UploadFile" Href="tarifas/importar">Importar</MudButton>
+                            <MudTooltip Text="Eliminar esta vigencia">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Delete" Color="Color.Error" aria-label="Eliminar vigencia" OnClick="Eliminar" />
+                            </MudTooltip>
+                        </div>
+                    </div>
+                    @{ var fuera = _detalle.Rutas.Count(r => r.FueraDeLoHabitual); }
+                    @if (fuera > 0)
+                    {
+                        <div class="banner banner-warn" role="status" style="margin: 0 18px 14px">
+                            <MudIcon Icon="@Icons.Material.Outlined.WarningAmber" />
+                            <span><strong>@fuera @(fuera == 1 ? "ruta" : "rutas")</strong> variaron distinto al resto (@Dinero.Pct(_detalle.Mediana ?? 0)). Revisalas: puede ser un error del archivo.</span>
+                        </div>
+                    }
+                    <MudTable T="RutaComparada" Items="_detalle.Rutas" Elevation="0" Class="tabla" Hover="true" RowsPerPage="100">
+                        <HeaderContent>
+                            <MudTh>Ruta</MudTh><MudTh Class="right">@(_detalle.AnteriorNombre ?? "Anterior")</MudTh>
+                            <MudTh Class="right">@_detalle.Vigencia.Nombre</MudTh><MudTh Class="right">Variación</MudTh>
+                        </HeaderContent>
+                        <RowTemplate>
+                            <MudTd><span style="font-weight: 600; font-size: 13px">@context.Origen → @context.Destino</span></MudTd>
+                            <MudTd Class="right num muted">@(context.AnteriorCent is { } a ? Dinero.Fmt(a) : "—")</MudTd>
+                            <MudTd Class="right" Style="font-weight: 700">
+                                <ImporteEditable Cent="context.PrecioCent" Etiqueta="@($"Importe {context.Origen} → {context.Destino}")"
+                                                 Guardar="@(c => GuardarRuta(context, c))" />
+                            </MudTd>
+                            <MudTd Class="right">
+                                @if (context.VariacionPct is not { } pct) { <span class="chip chip-fix">Nueva</span> }
+                                else if (context.FueraDeLoHabitual) { <span class="chip chip-warn num"><MudIcon Icon="@Icons.Material.Outlined.WarningAmber" />@Dinero.Pct(pct)</span> }
+                                else { <span class="num" style="font-size: 13px; font-weight: 700; color: var(--verde)">@Dinero.Pct(pct)</span> }
+                            </MudTd>
+                        </RowTemplate>
+                        <NoRecordsContent><span class="muted">Esta vigencia no tiene rutas para la lista @_lista.</span></NoRecordsContent>
+                    </MudTable>
+                </section>
+
+                <div class="split" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr)">
+                    <section class="card pad" aria-label="Conceptos">
+                        <h2 style="margin: 0 0 6px; font-size: 16px; font-weight: 800">Conceptos</h2>
+                        @foreach (var c in _detalle.Conceptos)
+                        {
+                            var concepto = c;
+                            <div class="concepto"><span>@c.Etiqueta</span><span style="font-weight: 700"><ImporteEditable Cent="concepto.PrecioCent" Etiqueta="@concepto.Etiqueta" Guardar="@(v => GuardarConcepto(concepto, v))" /></span></div>
+                        }
+                        @if (_detalle.Conceptos.Count == 0) { <p class="muted">Sin conceptos cargados.</p> }
+                        <p class="muted" style="margin: 10px 0 0; font-size: 12.5px">Iguales para YPF y GYT.</p>
+                    </section>
+                    <section class="card pad stack" style="gap: 12px" aria-label="Tramos por kilómetro">
+                        <div style="display: flex; align-items: center; gap: 10px">
+                            <MudIcon Icon="@Icons.Material.Outlined.Straighten" Color="Color.Primary" Size="Size.Small" />
+                            <h2 style="margin: 0; font-size: 16px; font-weight: 800">Tramos por km</h2>
+                        </div>
+                        <p class="muted" style="margin: 0; font-size: 13px">Se usan solo cuando la ruta no está en el tarifario.</p>
+                        <div class="tramos">
+                            @foreach (var t in _detalle.Tramos)
+                            {
+                                var tramo = t;
+                                <div class="tramo"><span>@t.Etiqueta</span><span><ImporteEditable Cent="tramo.PrecioCent" Etiqueta="@tramo.Etiqueta" Guardar="@(v => GuardarConcepto(tramo, v))" /></span></div>
+                            }
+                        </div>
+                    </section>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private List<VigenciaResumen>? _vigencias;
+    private DetalleVigencia? _detalle;
+    private int _sel;
+    private string _lista = "GYT";
+
+    protected override async Task OnInitializedAsync() => await Cargar();
+
+    private async Task Cargar(int? seleccionar = null)
+    {
+        _vigencias = await Tarifas.VigenciasAsync();
+        if (_vigencias.Count == 0) { _detalle = null; return; }
+        _sel = seleccionar ?? (_vigencias.Any(v => v.Id == _sel) ? _sel : (_vigencias.FirstOrDefault(v => v.Vigente) ?? _vigencias[0]).Id);
+        _detalle = await Tarifas.DetalleAsync(_sel, _lista);
+    }
+
+    private async Task Elegir(int id)
+    {
+        _sel = id;
+        _detalle = await Tarifas.DetalleAsync(_sel, _lista);
+    }
+
+    private async Task CambiarLista(string lista)
+    {
+        _lista = lista;
+        _detalle = await Tarifas.DetalleAsync(_sel, _lista);
+    }
+
+    // ---- Corrección de importes en la grilla ----
+    private async Task GuardarRuta(RutaComparada r, long cent)
+    {
+        await Tarifas.ActualizarRutaAsync(_sel, _lista, r.OrigenId, r.DestinoId, cent);   // si falla, ImporteEditable muestra el error
+        Snackbar.Add($"{r.Origen} → {r.Destino}: {Dinero.Fmt(cent)} ({_lista}). Los viajes pendientes ya se recalcularon.", Severity.Success);
+        await Refrescar();
+    }
+
+    private async Task GuardarConcepto(ConceptoComparado c, long cent)
+    {
+        await Tarifas.ActualizarConceptoAsync(c.Id, cent);
+        Snackbar.Add($"{c.Etiqueta}: {Dinero.Fmt(cent)}. Los viajes pendientes ya se recalcularon.", Severity.Success);
+        await Refrescar();
+    }
+
+    /// <summary>Vuelve a leer la vigencia (cambian la variación y el aviso de "fuera de lo habitual").</summary>
+    private async Task Refrescar()
+    {
+        _vigencias = await Tarifas.VigenciasAsync();
+        _detalle = await Tarifas.DetalleAsync(_sel, _lista);
+    }
+
+    private async Task NuevaVigencia()
+    {
+        var dlg = await Dialogos.ShowAsync<NuevaVigenciaDialog>("Nueva vigencia",
+            new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+        var r = await dlg.Result;
+        if (r is { Canceled: false, Data: int id })
+        {
+            Snackbar.Add("Vigencia creada. Los viajes pendientes ya se recalcularon.", Severity.Success);
+            await Cargar(id);
+        }
+    }
+
+    private async Task Eliminar()
+    {
+        if (_detalle is null) return;
+        var ok = await Dialogos.ShowMessageBox("Eliminar vigencia",
+            $"Se elimina {_detalle.Vigencia.Nombre} completa (YPF, GYT y conceptos). Los viajes pendientes se recalculan con la vigencia anterior.",
+            yesText: "Eliminar", cancelText: "Cancelar");
+        if (ok != true) return;
+        try
+        {
+            await Tarifas.EliminarAsync(_detalle.Vigencia.Id);
+            Snackbar.Add("Vigencia eliminada.", Severity.Success);
+            _sel = 0;
+            await Cargar();
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+}

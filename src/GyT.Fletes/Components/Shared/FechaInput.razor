@@ -1,0 +1,18 @@
+@* Fecha escribible (dd/mm/aaaa) o con calendario, enlazada a DateOnly?: @bind-Fecha. *@
+<MudDatePicker Date="@Fecha?.ToDateTime(TimeOnly.MinValue)" DateChanged="Cambio" Label="@Label" HelperText="@HelperText"
+               Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" Editable="true" Placeholder="dd/mm/aaaa"
+               ReadOnly="@ReadOnly" Disabled="@Disabled" Clearable="@Clearable" Margin="@Margin" Style="@Style" />
+
+@code {
+    [Parameter] public DateOnly? Fecha { get; set; }
+    [Parameter] public EventCallback<DateOnly?> FechaChanged { get; set; }
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public string? HelperText { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool Clearable { get; set; }
+    [Parameter] public Margin Margin { get; set; } = Margin.None;
+    [Parameter] public string? Style { get; set; }
+
+    private Task Cambio(DateTime? d) => FechaChanged.InvokeAsync(d is { } x ? DateOnly.FromDateTime(x) : null);
+}

@@ -1,0 +1,49 @@
+@* Viaje por viaje, como la hoja "Fletes" del Excel original. Se usa en la vista previa de la liquidación. *@
+<MudTable T="Viaje" Items="Ordenados" Elevation="0" Class="tabla" Dense="true" CustomFooter="true" HorizontalScrollbar="true"
+          FixedHeader="true" Height="@Alto" RowsPerPage="1000">
+    <HeaderContent>
+        <MudTh>Carta de porte</MudTh><MudTh>Pedido</MudTh><MudTh>Carga</MudTh><MudTh>Hora</MudTh><MudTh>Semi</MudTh>
+        <MudTh>Ruta</MudTh><MudTh>Tipo</MudTh><MudTh Class="right">Días</MudTh><MudTh Class="right">Flete</MudTh>
+        <MudTh Class="right">Estadía</MudTh><MudTh Class="right">Est. 14 hs</MudTh><MudTh Class="right">Total</MudTh>
+        <MudTh>Isotanque</MudTh><MudTh>CILE Nº</MudTh><MudTh>Chofer</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd><span class="num" style="font-weight: 700">@context.CartaPorte</span></MudTd>
+        <MudTd Class="num">@context.FechaPedido.ToString("dd/MM/yy")</MudTd>
+        <MudTd Class="num">@context.FechaSalidaYPF.ToString("dd/MM/yy")</MudTd>
+        <MudTd Class="num">@(context.HoraSalida?.ToString("HH:mm") ?? "")</MudTd>
+        <MudTd><span class="patente">@context.Semi?.Patente</span></MudTd>
+        <MudTd><span style="font-weight: 600; font-size: 13px; white-space: nowrap">@context.Ruta</span></MudTd>
+        <MudTd><TipoChip Normal="@(context.EsNormal == true)" /></MudTd>
+        <MudTd Class="right num">@(context.DiasEstadia > 0 ? context.DiasEstadia.ToString() : "—")</MudTd>
+        <MudTd Class="right num">
+            @Dinero.FmtOGuion(context.FleteCent + context.FleteKmCent)
+            @if (context.FleteKmCent > 0) { <span class="por-km">POR KM · @context.Km km</span> }
+        </MudTd>
+        <MudTd Class="right num">@Dinero.FmtOGuion(context.EstadiaCent)</MudTd>
+        <MudTd Class="right num">@Dinero.FmtOGuion(context.Estadia14Cent)</MudTd>
+        <MudTd Class="right num" Style="font-weight: 700">@Dinero.Fmt(context.TotalCalculadoCent)</MudTd>
+        <MudTd><span style="white-space: nowrap">@context.Isotanque</span></MudTd>
+        <MudTd><span style="font-family: var(--mono); font-size: 12.5px">@context.CileNro</span></MudTd>
+        <MudTd><span class="small" style="white-space: nowrap">@context.Chofer</span></MudTd>
+    </RowTemplate>
+    <NoRecordsContent><span class="muted">No hay viajes en esta solapa.</span></NoRecordsContent>
+    <FooterContent>
+        <MudTFootRow Class="fila-total">
+            <MudTd colspan="7">Subtotal · @Viajes.Count() viajes</MudTd>
+            <MudTd></MudTd>
+            <MudTd Class="right num">@Dinero.Fmt(Viajes.Sum(v => v.FleteCent + v.FleteKmCent))</MudTd>
+            <MudTd Class="right num">@Dinero.Fmt(Viajes.Sum(v => v.EstadiaCent))</MudTd>
+            <MudTd Class="right num">@Dinero.Fmt(Viajes.Sum(v => v.Estadia14Cent))</MudTd>
+            <MudTd Class="right num">@Dinero.Fmt(Viajes.Sum(v => v.TotalCalculadoCent))</MudTd>
+            <MudTd colspan="3"></MudTd>
+        </MudTFootRow>
+    </FooterContent>
+</MudTable>
+
+@code {
+    [Parameter, EditorRequired] public IEnumerable<Viaje> Viajes { get; set; } = [];
+    [Parameter] public string Alto { get; set; } = "60vh";
+
+    private IEnumerable<Viaje> Ordenados => Viajes.OrderBy(v => v.FechaSalidaYPF).ThenBy(v => v.CartaPorte);
+}

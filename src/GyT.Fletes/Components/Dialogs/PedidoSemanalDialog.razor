@@ -1,0 +1,249 @@
+@inject IsotanquesService Isotanques
+@inject IJSRuntime JS
+@implements IDisposable
+
+<MudDialog>
+    <DialogContent>
+        <div class="stack" style="padding-top: 4px">
+            <span class="muted small">
+                Copiá la tabla del mail de YPF completa, con los encabezados, y pegala acá. Se usan solo
+                <strong>Fecha pedido, Código, Producto, Isotanque e Interno</strong>. El resto de las columnas (lote, remito, kilos, buque…) se ignoran.
+            </span>
+            @* El contenedor escucha el "pegar": si viene una tabla del mail, se lee el HTML y no el texto aplanado. *@
+            <div @ref="_zonaPegado">
+                <MudTextField T="string" Value="_texto" ValueChanged="Analizar" Label="Pegá acá la tabla del pedido" Variant="Variant.Outlined"
+                              Lines="7" Immediate="true" AutoFocus="true" />
+            </div>
+
+            @if (_sinEncabezado && _lineas.Count > 0)
+            {
+                <div class="banner banner-warn"><MudIcon Icon="@Icons.Material.Outlined.Info" />
+                    <span>No vinieron los encabezados: interpreté las columnas @(_formato). Revisá la tabla de abajo.</span></div>
+            }
+
+            @if (_lineas.Count > 0)
+            {
+                <MudTable T="LineaPedido" Items="_lineas" Dense="true" Elevation="0" Class="tabla" FixedHeader="true" Height="34vh">
+                    <HeaderContent>
+                        <MudTh>Fecha pedido</MudTh><MudTh>Código</MudTh><MudTh>Producto</MudTh><MudTh>Isotanque</MudTh><MudTh>CILE Nº (interno)</MudTh>
+                        @if (_conCalienta) { <MudTh>Calienta</MudTh> }
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd Class="num">
+                            @if (context.FechaPedido is { } f) { @f.ToString("dd/MM/yyyy") }
+                            else { <span class="chip chip-warn">Sin fecha: @_fechaPorDefecto?.ToString("dd/MM/yyyy")</span> }
+                        </MudTd>
+                        <MudTd Class="num">@context.Codigo</MudTd>
+                        <MudTd>@context.Producto</MudTd>
+                        <MudTd><span class="patente">@context.Isotanque</span></MudTd>
+                        <MudTd><span style="font-family: var(--mono); font-size: 12.5px">@context.Interno</span></MudTd>
+                        @if (_conCalienta)
+                        {
+                            <MudTd>
+                                @if (context.Calienta == true) { <span class="chip chip-eventual">Sí</span> }
+                                else if (context.Calienta == false) { <span class="muted small">No</span> }
+                                else { <span class="muted small">—</span> }
+                            </MudTd>
+                        }
+                    </RowTemplate>
+                </MudTable>
+            }
+            @if (_lineas.Any(l => l.FechaPedido is null))
+            {
+                <MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_fechaPorDefecto" Label="Fecha de pedido para las filas sin fecha" Variant="Variant.Outlined"
+                               DateFormat="dd/MM/yyyy" Style="max-width: 300px" />
+            }
+            @if (_noEntendidas.Count > 0)
+            {
+                <div class="banner banner-warn"><MudIcon Icon="@Icons.Material.Outlined.WarningAmber" />
+                    <span>No entendí @_noEntendidas.Count fila(s): @string.Join(" · ", _noEntendidas.Take(3))</span></div>
+            }
+            @if (_error is not null)
+            {
+                <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_error</span></div>
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialogo.Cancel())">Cancelar</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_lineas.Count == 0 || _guardando)" OnClick="Guardar">
+            Cargar @_lineas.Count isotanques
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    private DateTime? _fechaPorDefecto = DateTime.Today;
+    private string _texto = "";
+    private List<LineaPedido> _lineas = [];
+    private bool _conCalienta => _lineas.Any(l => l.Calienta is not null);
+    private List<string> _noEntendidas = [];
+    private bool _sinEncabezado;
+    private string _formato = "";
+    private string? _error;
+    private bool _guardando;
+
+    private static readonly string[] Formatos = ["d/M/yyyy", "dd/MM/yyyy", "d/M/yy", "dd/MM/yy", "d-M-yyyy", "yyyy-MM-dd", "d/M"];
+
+    /// <summary>Posición de cada columna que usa el sistema dentro de la fila (-1 = no viene).</summary>
+    private record Columnas(int Fecha, int Codigo, int Producto, int Isotanque, int Interno, int Calienta = -1);
+
+    private ElementReference _zonaPegado;
+    private DotNetObjectReference<PedidoSemanalDialog>? _ref;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        _ref = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("gyt.pegarTablas", _zonaPegado, _ref);
+    }
+
+    /// <summary>Lo llama el JS cuando se pega una tabla HTML (copiada del mail): llega separada por tabulaciones.</summary>
+    [JSInvokable]
+    public void PegadoTabla(string tsv)
+    {
+        Analizar(tsv);
+        StateHasChanged();
+    }
+
+    public void Dispose() => _ref?.Dispose();
+
+    private static readonly string[] EncabezadosMail =
+        ["CODIGO", "PRODUCTO", "ISOTANQUE", "LOTE SAP", "INTERNO", "REMITO", "KGRS.", "KGRS", "KG", "BUQUE", "SALIDA DE PUERTO", "FECHA PEDIDO",
+         "CALIENTA", "CALIENTE", "CALENTAMIENTO", "REQUIERE CALENTAMIENTO"];
+
+    private static readonly string[] ValoresSiNo = ["SI", "S", "X", "NO", "N", "1", "0", "YES"];
+
+    /// <summary>Un renglón que puede ser encabezado: conocido, o texto corto sin números que no sea un SI/NO (columna nueva que agregue YPF).</summary>
+    private static bool PareceEncabezado(string x)
+    {
+        var k = Texto.Clave(x);
+        return EncabezadosMail.Contains(k) || (!x.Any(char.IsDigit) && k.Length is > 1 and <= 30 && !ValoresSiNo.Contains(k));
+    }
+
+    /// <summary>SI / S / X / 1 → true · NO / N / 0 → false · vacío u otra cosa → null.</summary>
+    private static bool? LeerSiNo(string? valor) => Texto.Clave(valor) switch
+    {
+        "SI" or "S" or "X" or "1" or "YES" or "TRUE" => true,
+        "NO" or "N" or "0" or "FALSE" => false,
+        _ => null
+    };
+
+    private static readonly System.Text.RegularExpressions.Regex PatronIsotanque = new(@"^[A-Z]{4}\s?\d{6}-?\d$");
+
+    /// <summary>
+    /// Sin encabezados: reconoce cada columna por su contenido (isotanque, código numérico, CILE…, fecha, SI/NO),
+    /// así no importa si YPF agrega o saca columnas (por ejemplo CALIENTA).
+    /// </summary>
+    private static Columnas? DetectarPorContenido(List<string> c)
+    {
+        var iso = c.FindIndex(x => PatronIsotanque.IsMatch(IsotanquesService.Normalizar(x)));
+        if (iso < 0) return null;
+        var codigo = c.FindIndex(x => x.Length >= 6 && x.All(char.IsDigit));
+        var interno = c.FindIndex(x => Texto.Clave(x).StartsWith("CILE"));
+        var fecha = c.FindLastIndex(x => DateTime.TryParseExact(x, Formatos, CultureInfo.InvariantCulture, DateTimeStyles.None, out _));
+        var calienta = c.FindIndex(x => LeerSiNo(x) is not null && !x.All(char.IsDigit));
+        var producto = codigo >= 0 && codigo + 1 < c.Count && codigo + 1 != iso ? codigo + 1 : iso > 0 && iso - 1 != codigo ? iso - 1 : -1;
+        return new Columnas(fecha, codigo, producto, iso, interno, calienta);
+    }
+
+    /// <summary>
+    /// Respaldo: algunos correos pegan la tabla "aplanada", una celda por renglón. Se reconstruye usando los encabezados:
+    /// si son 10 encabezados seguidos, cada 10 renglones es una fila.
+    /// </summary>
+    private static string? ReconstruirVertical(string texto)
+    {
+        var l = texto.Replace("\r", "").Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+        var inicio = l.FindIndex(x => EncabezadosMail.Contains(Texto.Clave(x)));
+        if (inicio < 0) return null;
+        var enc = l.Skip(inicio).TakeWhile(PareceEncabezado).ToList();
+        var iso = enc.FindIndex(x => Texto.Clave(x) == "ISOTANQUE");
+        if (enc.Count < 3 || iso < 0) return null;
+
+        var filas = new List<string> { string.Join('\t', enc) };
+        for (var j = inicio + enc.Count; j + enc.Count <= l.Count; j += enc.Count)
+        {
+            var fila = l.Skip(j).Take(enc.Count).ToList();
+            var valor = IsotanquesService.Normalizar(fila[iso]);
+            if (valor.Length < 6 || !valor.Any(char.IsDigit)) break;   // terminó la tabla (cronograma, saludo…)
+            filas.Add(string.Join('\t', fila));
+        }
+        return filas.Count > 1 ? string.Join('\n', filas) : null;
+    }
+
+    private void Analizar(string texto)
+    {
+        if (!texto.Contains('\t') && ReconstruirVertical(texto) is { } reconstruido) texto = reconstruido;
+        _texto = texto;
+        _lineas = [];
+        _noEntendidas = [];
+        _sinEncabezado = false;
+
+        var filas = texto.Replace("\r", "").Split('\n')
+            .Select(f => Partir(f, texto.Contains('\t')))
+            .Where(c => c.Any(x => x.Length > 0))
+            .ToList();
+        if (filas.Count == 0) return;
+
+        Columnas? cols = null;
+        var desde = 0;
+        for (var i = 0; i < filas.Count && cols is null; i++)
+        {
+            var enc = filas[i].Select(Texto.Clave).ToList();
+            var iso = enc.FindIndex(x => x.StartsWith("ISOTANQUE"));
+            if (iso < 0) continue;
+            int Buscar(Func<string, bool> p) => enc.FindIndex(x => p(x));
+            cols = new Columnas(
+                Buscar(x => x.StartsWith("FECHA PEDIDO") || x == "FECHA"),
+                Buscar(x => x.StartsWith("CODIGO") || x == "COD"),
+                Buscar(x => x.StartsWith("PRODUCTO") || x.StartsWith("ADITIVO")),
+                iso,
+                Buscar(x => x.StartsWith("INTERNO")),
+                Buscar(x => x.StartsWith("CALIENT") || x.Contains("CALENTAMIENTO")));
+            desde = i + 1;
+        }
+
+        foreach (var c in filas.Skip(desde))
+        {
+            var usar = cols ?? DetectarPorContenido(c);
+            if (cols is null && usar is not null)
+            {
+                _sinEncabezado = true;
+                _formato = "por su contenido (isotanque, código, CILE, fecha)";
+            }
+            if (usar is null) { if (c.Count >= 3) _noEntendidas.Add(string.Join(" ", c)); continue; }
+
+            string? Celda(int i) => i >= 0 && i < c.Count && c[i].Length > 0 ? c[i] : null;
+            var iso = IsotanquesService.Normalizar(Celda(usar.Isotanque));
+            // Filas que no son del pedido (cronograma de descarga, saludo, firma): sin isotanque válido se ignoran.
+            if (iso.Length < 6 || !iso.Any(char.IsDigit))
+            {
+                if (c.Count >= 5 && cols is not null && Celda(usar.Producto) is not null) _noEntendidas.Add(string.Join(" ", c));
+                continue;
+            }
+            DateOnly? fecha = Celda(usar.Fecha) is { } tf && DateTime.TryParseExact(tf, Formatos, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+                ? DateOnly.FromDateTime(d) : null;
+            _lineas.Add(new LineaPedido(fecha, Celda(usar.Codigo), Texto.NombreLugar(Celda(usar.Producto)), iso, Celda(usar.Interno)?.ToUpperInvariant(),
+                LeerSiNo(Celda(usar.Calienta))));
+        }
+    }
+
+    private static List<string> Partir(string fila, bool tabs) =>
+        (tabs ? fila.Split('\t') : fila.Contains(';') ? fila.Split(';') : System.Text.RegularExpressions.Regex.Split(fila.Trim(), @"\s{2,}"))
+        .Select(x => x.Trim()).ToList();
+
+    private async Task Guardar()
+    {
+        if (_lineas.Any(l => l.FechaPedido is null) && _fechaPorDefecto is null) { _error = "Elegí la fecha para las filas sin fecha."; return; }
+        if (_lineas.Any(l => string.IsNullOrWhiteSpace(l.Producto))) { _error = "Hay filas sin producto."; return; }
+        _guardando = true;
+        try
+        {
+            var r = await Isotanques.CargarPedidoAsync(DateOnly.FromDateTime(_fechaPorDefecto ?? DateTime.Today), _lineas);
+            Dialogo.Close(DialogResult.Ok(r));
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _guardando = false; }
+    }
+}

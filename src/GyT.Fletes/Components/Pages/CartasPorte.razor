@@ -1,0 +1,332 @@
+@page "/cartas"
+@inject CartaPorteService Cartas
+@inject TalonariosService Talonarios
+@inject ColaImpresionCartas Cola
+@inject NavigationManager Nav
+@inject IsotanquesService Isotanques
+@inject IDialogService Dialogos
+@inject ISnackbar Snackbar
+@inject MaestrosService Maestros
+
+<PageHeader Crumb="Isotanques" Titulo="Cartas de porte"
+            Subtitulo="Todas las cartas emitidas. Corregí un dato tocando el lápiz (se edita en la grilla). Las que se imprimieron a mano marcalas como ya impresas para que salgan de la cola.">
+    <Acciones>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Print"
+                   Disabled="@(_cartas is null || EnCola == 0)" OnClick="ImprimirCola">
+            Imprimir cola (@EnCola)
+        </MudButton>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Print" Disabled="@(_seleccion.Count == 0)" OnClick="Reimprimir">
+            Imprimir @(_seleccion.Count == 0 ? "seleccionadas" : $"{_seleccion.Count} seleccionada(s)")
+        </MudButton>
+        <MudTooltip Text="Para las que se imprimieron a mano o en otra PC: salen de la cola sin imprimir">
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.DoneAll" Disabled="@(SeleccionEnCola == 0)" OnClick="MarcarSeleccionImpresas">
+                Marcar ya impresas@(SeleccionEnCola > 0 ? $" ({SeleccionEnCola})" : "")
+            </MudButton>
+        </MudTooltip>
+    </Acciones>
+</PageHeader>
+
+@if (_cartas is null)
+{
+    <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+}
+else
+{
+    <section class="grid4" aria-label="Resumen">
+        <Kpi Etiqueta="Cartas emitidas" Valor="@_cartas.Count.ToString()" Icono="@Icons.Material.Outlined.Description" Tono="rojo"
+             Detalle="@($"{_cartas.Count(c => c.Retiro)} de retiro · {_cartas.Count(c => !c.Retiro)} de devolución")" />
+        <Kpi Etiqueta="En cola de impresión" Valor="@EnCola.ToString()" Icono="@Icons.Material.Outlined.PendingActions"
+             Tono="@(EnCola > 0 ? "amb" : "verde")" Detalle="Generadas y todavía sin imprimir" />
+        <Kpi Etiqueta="Última emitida" Valor="@(_cartas.FirstOrDefault()?.Numero ?? "—")" Icono="@Icons.Material.Outlined.Tag" Tono="gris"
+             Detalle="@(_cartas.FirstOrDefault() is { } u ? $"{u.Tipo} · {u.Isotanque}" : "")" />
+        <Kpi Etiqueta="Talonario en uso" Valor="@(Talonarios.Vigente is { } tv ? $"{tv.T.Desde}–{tv.T.Hasta}" : "Ninguno")" Icono="@Icons.Material.Outlined.Book"
+             Tono="@(Talonarios.Vigente is null ? "amb" : "gris")" Detalle="@DetalleTalonario" />
+    </section>
+
+    <section class="card" aria-label="Listado de cartas de porte">
+        <div class="card-head">
+            <MudToggleGroup T="string" @bind-Value="_filtro" Color="Color.Primary" Size="Size.Small" CheckMark="false" Rounded="true">
+                <MudToggleItem Value="@("todas")" Text="@($"Todas · {_cartas.Count}")" />
+                <MudToggleItem Value="@("retiro")" Text="Retiro" />
+                <MudToggleItem Value="@("devolucion")" Text="Devolución" />
+                <MudToggleItem Value="@("sinimprimir")" Text="@($"En cola · {EnCola}")" />
+            </MudToggleGroup>
+            <MudTextField T="string" @bind-Value="_buscar" Placeholder="Buscar número, isotanque, producto o CILE Nº" Immediate="true" Clearable="true"
+                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" Variant="Variant.Outlined"
+                          Margin="Margin.Dense" Style="max-width: 320px" />
+        </div>
+        <MudTable T="CartaEmitida" Items="Filtradas" Elevation="0" Class="tabla" Hover="true" RowsPerPage="50"
+                  MultiSelection="true" @bind-SelectedItems="_seleccion" SelectOnRowClick="true">
+            <HeaderContent>
+                <MudTh>Número</MudTh><MudTh>Tipo</MudTh><MudTh>Fecha</MudTh><MudTh>Isotanque</MudTh><MudTh>Producto</MudTh><MudTh>CILE Nº</MudTh>
+                <MudTh>Destino</MudTh><MudTh>Estado del isotanque</MudTh><MudTh>Impresa</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                @if (_ed is { } ed && ed.Ref == context.Ref)
+                {
+                    @* Edición en la grilla: los cambios pasan por la misma corrección que el diálogo (valida y recalcula los viajes). *@
+                    <MudTd>
+                        <div @onclick:stopPropagation="true" @onkeydown="Tecla" style="min-width: 90px">
+                            <MudTextField T="string" @bind-Value="ed.Numero" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" AutoFocus="true" />
+                        </div>
+                    </MudTd>
+                    <MudTd><span class="chip @(context.Retiro ? "chip-eventual" : "chip-warn")">@context.Tipo</span></MudTd>
+                    <MudTd>
+                        <div @onclick:stopPropagation="true" style="min-width: 150px">
+                            <FechaInput @bind-Fecha="ed.Fecha" Margin="Margin.Dense" />
+                        </div>
+                    </MudTd>
+                    <MudTd>
+                        <div @onclick:stopPropagation="true" @onkeydown="Tecla" style="min-width: 130px">
+                            <MudTextField T="string" @bind-Value="ed.Isotanque" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" />
+                        </div>
+                    </MudTd>
+                    <MudTd>
+                        <div @onclick:stopPropagation="true" style="min-width: 160px">
+                            <Combo TValue="int" @bind-Value="ed.AditivoId" Margin="Margin.Dense" Items="@(_aditivos.Select(a => new ComboItem<int>(a.Id, a.Nombre)))" />
+                        </div>
+                    </MudTd>
+                    <MudTd>
+                        <div @onclick:stopPropagation="true" @onkeydown="Tecla" style="min-width: 110px">
+                            <MudTextField T="string" @bind-Value="ed.Interno" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" />
+                        </div>
+                    </MudTd>
+                    <MudTd>
+                        <div @onclick:stopPropagation="true" style="min-width: 170px">
+                            <Combo TValue="int?" @bind-Value="ed.DestinoId" Margin="Margin.Dense"
+                                   Items="@(_lugares.Where(l => l.EsPlantaDescarga == context.Retiro).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
+                        </div>
+                    </MudTd>
+                    <MudTd><span class="small muted">@context.EstadoCiclo</span></MudTd>
+                    <MudTd>
+                        <span style="display: inline-flex; gap: 2px; white-space: nowrap" @onclick:stopPropagation="true">
+                            <MudTooltip Text="Guardar (Enter)">
+                                <MudIconButton Icon="@Icons.Material.Filled.Check" Color="Color.Success" Size="Size.Small" Disabled="_guardando" aria-label="Guardar" OnClick="GuardarFila" />
+                            </MudTooltip>
+                            <MudTooltip Text="Cancelar (Esc)">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small" aria-label="Cancelar" OnClick="@(() => _ed = null)" />
+                            </MudTooltip>
+                        </span>
+                    </MudTd>
+                }
+                else
+                {
+                    <MudTd>
+                        <span style="display: inline-flex; align-items: center; gap: 4px" @onclick:stopPropagation="true">
+                            <span class="num" style="font-weight: 800">@context.Numero</span>
+                            <MudTooltip Text="Corregir en la grilla">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="Corregir en la grilla" OnClick="@(() => EditarFila(context))" />
+                            </MudTooltip>
+                        </span>
+                    </MudTd>
+                    <MudTd><span class="chip @(context.Retiro ? "chip-eventual" : "chip-warn")">@context.Tipo</span></MudTd>
+                    <MudTd Class="num">@context.Fecha.ToString("dd/MM/yyyy")</MudTd>
+                    <MudTd><span class="patente">@context.Isotanque</span></MudTd>
+                    <MudTd>@context.Aditivo</MudTd>
+                    <MudTd><span style="font-family: var(--mono); font-size: 12.5px">@context.Interno</span></MudTd>
+                    <MudTd>@context.Destino</MudTd>
+                    <MudTd><span class="small muted">@context.EstadoCiclo</span></MudTd>
+                    <MudTd>
+                        <span style="display: inline-flex; align-items: center; gap: 2px; white-space: nowrap" @onclick:stopPropagation="true">
+                            @if (context.Impresa is { } fa && context.Impresiones == 0)
+                            {
+                                <span class="chip chip-skip" title="Se imprimió por fuera de la app (a mano, otra PC o vino en el Excel de viajes)"><MudIcon Icon="@Icons.Material.Outlined.EditNote" />Impresa aparte · @fa.ToString("dd/MM")</span>
+                            }
+                            else if (context.Impresa is { } f)
+                            {
+                                <span class="chip chip-ok"><MudIcon Icon="@Icons.Material.Outlined.Print" />@f.ToString("dd/MM HH:mm")@(context.Impresiones > 1 ? $" · {context.Impresiones} veces" : "")</span>
+                            }
+                            else
+                            {
+                                <span class="chip chip-warn"><MudIcon Icon="@Icons.Material.Outlined.PendingActions" />En cola</span>
+                            }
+                            <MudMenu Icon="@Icons.Material.Outlined.MoreVert" Size="Size.Small" Dense="true" AriaLabel="Más opciones">
+                                <MudMenuItem OnClick="@(() => Imprimir(context))">Imprimir esta carta</MudMenuItem>
+                                @if (context.Impresa is null)
+                                {
+                                    <MudMenuItem OnClick="@(() => MarcarImpresas([context]))">Marcar como ya impresa (sale de la cola)</MudMenuItem>
+                                }
+                                else
+                                {
+                                    <MudMenuItem OnClick="@(() => VolverACola(context))">Volver a ponerla en la cola</MudMenuItem>
+                                }
+                                <MudMenuItem OnClick="@(() => EditarFila(context))">Corregir en la grilla</MudMenuItem>
+                                <MudMenuItem OnClick="@(() => Corregir(context))">Corregir todo el isotanque (fechas, lavadero…)</MudMenuItem>
+                            </MudMenu>
+                        </span>
+                    </MudTd>
+                }
+            </RowTemplate>
+            <NoRecordsContent><span class="muted">No hay cartas de porte con ese filtro.</span></NoRecordsContent>
+            <PagerContent><MudTablePager HideRowsPerPage="true" InfoFormat="{first_item}-{last_item} de {all_items}" /></PagerContent>
+        </MudTable>
+    </section>
+}
+
+@code {
+    private List<CartaEmitida>? _cartas;
+    private HashSet<CartaEmitida> _seleccion = [];
+    private string _filtro = "todas";
+    private string? _buscar;
+
+    private IEnumerable<CartaEmitida> Filtradas
+    {
+        get
+        {
+            IEnumerable<CartaEmitida> q = _filtro switch
+            {
+                "retiro" => _cartas!.Where(c => c.Retiro),
+                "devolucion" => _cartas!.Where(c => !c.Retiro),
+                "sinimprimir" => _cartas!.Where(c => c.Impresa is null),
+                _ => _cartas!
+            };
+            if (!string.IsNullOrWhiteSpace(_buscar))
+                q = q.Where(c => c.Numero.Contains(_buscar, StringComparison.OrdinalIgnoreCase)
+                              || c.Isotanque.Contains(_buscar, StringComparison.OrdinalIgnoreCase)
+                              || c.Aditivo.Contains(_buscar, StringComparison.OrdinalIgnoreCase)
+                              || (c.Interno?.Contains(_buscar, StringComparison.OrdinalIgnoreCase) ?? false));
+            return q;
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Talonarios.ResumenAsync();
+        _cartas = await Cartas.ListarAsync();
+    }
+
+    private string DetalleTalonario
+    {
+        get
+        {
+            if (Talonarios.Vigente is not { } t) return "Cargá el talonario nuevo en Configuración";
+            var proximos = Talonarios.Avisos().Count == 0 ? "" : " · revisá los avisos";
+            return $"Quedan {t.Quedan} · CAI vence el {t.T.Vencimiento:dd/MM/yyyy}{proximos}";
+        }
+    }
+
+    private int EnCola => _cartas?.Count(c => c.Impresa is null) ?? 0;
+
+    /// <summary>Todas las cartas en cola, en orden de número, de una vez.</summary>
+    private void ImprimirCola()
+    {
+        Cola.Poner(_cartas!.Where(c => c.Impresa is null).Select(c => c.Ref));
+        Nav.NavigateTo("cartas/imprimir");
+    }
+
+    private async Task Corregir(CartaEmitida carta)
+    {
+        if (await Isotanques.ObtenerAsync(carta.CicloId) is not { } ciclo) return;
+        var p = new DialogParameters<EditarIsotanqueDialog> { { x => x.Ciclo, ciclo } };
+        var dlg = await Dialogos.ShowAsync<EditarIsotanqueDialog>($"Corregir carta {carta.Numero} · {ciclo.Isotanque}", p,
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        var r = await dlg.Result;
+        if (r is { Canceled: false })
+        {
+            Snackbar.Add("Datos corregidos.", Severity.Success);
+            await Recargar();
+        }
+    }
+
+    // ---- Edición en la grilla ----
+    private sealed class FilaEdicion
+    {
+        public CartaRef Ref { get; init; }
+        public string? Numero { get; set; }
+        public DateOnly? Fecha { get; set; }
+        public string? Isotanque { get; set; }
+        public int AditivoId { get; set; }
+        public string? Interno { get; set; }
+        public int? DestinoId { get; set; }
+    }
+
+    private FilaEdicion? _ed;
+    private bool _guardando;
+    private List<Aditivo> _aditivos = [];
+    private List<Lugar> _lugares = [];
+
+    private async Task EditarFila(CartaEmitida c)
+    {
+        if (_aditivos.Count == 0) _aditivos = await Maestros.AditivosAsync();
+        if (_lugares.Count == 0) _lugares = await Maestros.LugaresAsync(soloActivos: true);
+        _ed = new FilaEdicion
+        {
+            Ref = c.Ref, Numero = c.Numero, Fecha = c.Fecha, Isotanque = c.Isotanque,
+            AditivoId = c.AditivoId, Interno = c.Interno, DestinoId = c.DestinoId
+        };
+    }
+
+    private async Task Tecla(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await GuardarFila();
+        else if (e.Key == "Escape") _ed = null;
+    }
+
+    private async Task GuardarFila()
+    {
+        if (_ed is not { } ed || _guardando) return;
+        _guardando = true;
+        try
+        {
+            var ciclo = await Isotanques.ObtenerAsync(ed.Ref.CicloId) ?? throw new InvalidOperationException("El isotanque ya no existe.");
+            ciclo.Isotanque = ed.Isotanque ?? "";
+            ciclo.AditivoId = ed.AditivoId;
+            ciclo.Interno = ed.Interno;
+            if (ed.Ref.Retiro)
+            {
+                ciclo.CartaPorteRetiro = ed.Numero;
+                ciclo.FechaRetiro = ed.Fecha;
+                ciclo.PlantaId = ed.DestinoId;
+            }
+            else
+            {
+                ciclo.CartaPorteDevolucion = ed.Numero;
+                ciclo.FechaDevolucionProgramada = ed.Fecha;
+                ciclo.LugarDevolucionId = ed.DestinoId;
+            }
+            await Isotanques.CorregirAsync(ciclo);   // misma validación que "Corregir": liquidadas, duplicados, orden de fechas
+            _ed = null;
+            Snackbar.Add("Carta corregida. Sus viajes en Pendientes ya se recalcularon.", Severity.Success);
+            await Recargar();
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+        finally { _guardando = false; }
+    }
+
+    // ---- Impresión ----
+    private int SeleccionEnCola => _seleccion.Count(c => c.Impresa is null);
+
+    private async Task MarcarSeleccionImpresas() => await MarcarImpresas(_seleccion.ToList());
+
+    private async Task MarcarImpresas(List<CartaEmitida> cartas)
+    {
+        var n = await Cartas.MarcarImpresasAparteAsync(cartas.Where(c => c.Impresa is null).Select(c => c.Ref));
+        Snackbar.Add(n == 1 ? "Marcada como impresa: salió de la cola." : $"{n} cartas marcadas como impresas: salieron de la cola.", Severity.Success);
+        await Recargar();
+    }
+
+    private async Task VolverACola(CartaEmitida c)
+    {
+        await Cartas.VolverAColaAsync([c.Ref]);
+        Snackbar.Add($"La carta {c.Numero} volvió a la cola de impresión.", Severity.Info);
+        await Recargar();
+    }
+
+    private void Imprimir(CartaEmitida c)
+    {
+        Cola.Poner([c.Ref]);
+        Nav.NavigateTo("cartas/imprimir");
+    }
+
+    private async Task Recargar()
+    {
+        _seleccion.Clear();
+        _cartas = await Cartas.ListarAsync();
+    }
+
+    private void Reimprimir()
+    {
+        Cola.Poner(_seleccion.Select(c => c.Ref));
+        Nav.NavigateTo("cartas/imprimir");
+    }
+}

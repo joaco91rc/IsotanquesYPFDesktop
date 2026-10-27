@@ -1,0 +1,6 @@
+@page "/lugares"
+@inject MaestrosService Maestros
+
+<AbmGenerico TItem="Lugar" Titulo="Lugares" Singular="lugar"
+             Subtitulo="El tipo de movimiento se toma del lugar de origen y define qué estadía se cobra."
+             Cargar="@(() => Maestros.LugaresAsync())" Guardar="Maestros.GuardarLugarAsync" />

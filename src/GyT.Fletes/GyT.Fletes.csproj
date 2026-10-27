@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- Con versión de Windows: WebView2 necesita la proyección Microsoft.Windows.SDK.NET -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>GyT.Fletes</RootNamespace>
+    <AssemblyName>GyT.Fletes</AssemblyName>
+    <Product>Liquidación de Fletes - G&amp;T Logística</Product>
+    <Company>Royal Tech</Company>
+    <Version>1.0.0</Version>
+    <ApplicationIcon>Assets\gyt.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Wpf" Version="10.*" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.*" />
+    <PackageReference Include="Microsoft.Extensions.Identity.Core" Version="10.*" />
+    <PackageReference Include="MudBlazor" Version="8.*" />
+    <PackageReference Include="ClosedXML" Version="0.105.*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\gyt.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Base inicial: se copia a %LOCALAPPDATA%\GyTFletes la primera vez que se abre la app -->
+    <None Update="Seed\TarifarioViajes.db">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </None>
+  </ItemGroup>
+
+</Project>

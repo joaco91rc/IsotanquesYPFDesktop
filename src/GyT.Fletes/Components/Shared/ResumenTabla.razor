@@ -1,0 +1,37 @@
+<MudTable T="FilaResumen" Items="Filas" Elevation="0" Class="tabla" Dense="false" CustomFooter="true" HorizontalScrollbar="true">
+    <HeaderContent>
+        <MudTh>Ruta</MudTh><MudTh>Tipo</MudTh><MudTh Class="right">Cant.</MudTh><MudTh Class="right">Fletes</MudTh>
+        <MudTh Class="right">Estadías</MudTh><MudTh Class="right">Est. 14 hs</MudTh><MudTh Class="right">Fletes x km</MudTh><MudTh Class="right">Total</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd><span style="font-weight: 600; font-size: 13px">@context.Ruta</span></MudTd>
+        <MudTd><TipoChip Normal="context.Normal" /></MudTd>
+        <MudTd Class="right num" Style="font-weight: 700">@context.Cantidad</MudTd>
+        <MudTd Class="right num">@Dinero.FmtOGuion(context.FletesCent)</MudTd>
+        <MudTd Class="right num">@Dinero.FmtOGuion(context.EstadiasCent)</MudTd>
+        <MudTd Class="right num">@Dinero.FmtOGuion(context.Estadia14Cent)</MudTd>
+        <MudTd Class="right num">@Dinero.FmtOGuion(context.FletesKmCent)</MudTd>
+        <MudTd Class="right num" Style="font-weight: 700">@Dinero.Fmt(context.TotalCent)</MudTd>
+    </RowTemplate>
+    <NoRecordsContent><span class="muted">No hay viajes en esta solapa.</span></NoRecordsContent>
+    <FooterContent>
+        <MudTFootRow Class="fila-total">
+            <MudTd colspan="2">Subtotal @(Categoria ?? "viajes")</MudTd>
+            <MudTd Class="right num">@Viajes.Count()</MudTd>
+            <MudTd Class="right num">@Dinero.Fmt(Viajes.Sum(v => v.FleteCent))</MudTd>
+            <MudTd Class="right num">@Dinero.Fmt(Viajes.Sum(v => v.EstadiaCent))</MudTd>
+            <MudTd Class="right num">@Dinero.Fmt(Viajes.Sum(v => v.Estadia14Cent))</MudTd>
+            <MudTd Class="right num">@Dinero.Fmt(Viajes.Sum(v => v.FleteKmCent))</MudTd>
+            <MudTd Class="right num">@Dinero.Fmt(Viajes.Sum(v => v.TotalCalculadoCent))</MudTd>
+        </MudTFootRow>
+    </FooterContent>
+</MudTable>
+
+@code {
+    [Parameter, EditorRequired] public DatosLiquidacion Datos { get; set; } = default!;
+    /// <summary>Si se indica, muestra solo esa solapa (Viajes YPF o Abastecimiento Exologística).</summary>
+    [Parameter] public string? Categoria { get; set; }
+
+    private IEnumerable<FilaResumen> Filas => Categoria is null ? Datos.Resumen : Datos.Resumen.Where(f => f.Categoria == Categoria);
+    private IEnumerable<Viaje> Viajes => Categoria is null ? Datos.Viajes : Datos.ViajesDe(Categoria);
+}

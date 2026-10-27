@@ -1,0 +1,15 @@
+<header class="page-header">
+    <div>
+        <span class="crumb">@Crumb</span>
+        <h1>@Titulo</h1>
+        @if (Subtitulo is not null) { <p>@Subtitulo</p> }
+    </div>
+    @if (Acciones is not null) { <div class="actions">@Acciones</div> }
+</header>
+
+@code {
+    [Parameter] public string Crumb { get; set; } = "";
+    [Parameter] public string Titulo { get; set; } = "";
+    [Parameter] public string? Subtitulo { get; set; }
+    [Parameter] public RenderFragment? Acciones { get; set; }
+}

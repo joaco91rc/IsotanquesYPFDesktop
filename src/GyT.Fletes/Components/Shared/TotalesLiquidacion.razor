@@ -1,0 +1,43 @@
+<aside class="stack">
+    <div class="total-card">
+        <div class="stripe" aria-hidden="true"><span></span><span></span></div>
+        <span class="lbl">Total a facturar con IVA</span>
+        <span class="val">@Dinero.Fmt(Datos.TotalCent)</span>
+        <span class="lbl">@(string.IsNullOrWhiteSpace(Datos.OC ?? Datos.Liquidacion?.OC) ? "" : $"O/C {Datos.OC ?? Datos.Liquidacion?.OC} · ")@Datos.Viajes.Count viajes</span>
+    </div>
+    <div class="card pad stack" style="gap: 12px">
+        @foreach (var cat in Categorias.Todas)
+        {
+            <div class="line strong"><span>@cat (@Datos.ViajesDe(cat).Count())</span><span class="num">@Dinero.Fmt(Datos.SubtotalDe(cat))</span></div>
+        }
+        <div class="hr"></div>
+        <div class="line"><span>Fletes</span><span class="num">@Dinero.Fmt(Datos.FletesCent)</span></div>
+        <div class="line"><span>Estadías</span><span class="num">@Dinero.Fmt(Datos.EstadiasCent)</span></div>
+        <div class="line"><span>Estadías 14 hs</span><span class="num">@Dinero.Fmt(Datos.Estadia14Cent)</span></div>
+        <div class="line"><span>Fletes por km</span><span class="num">@Dinero.Fmt(Datos.FletesKmCent)</span></div>
+        <div class="line"><span>Interno</span><span class="num">@Dinero.FmtOGuion(Datos.InternoAplicadoCent)</span></div>
+        <div class="hr"></div>
+        <div class="line strong"><span>Subtotal</span><span class="num">@Dinero.Fmt(Datos.SubtotalCent)</span></div>
+        <div class="line"><span>IVA @Datos.PorcentajeIva.ToString("0.##") %</span><span class="num">@Dinero.Fmt(Datos.IvaCent)</span></div>
+        <div class="hr"></div>
+        <div class="line strong"><span>Total</span><span class="num">@Dinero.Fmt(Datos.TotalCent)</span></div>
+    </div>
+    <div class="card pad stack" style="gap: 12px">
+        <h3 style="margin: 0; font-size: 14px; font-weight: 800">Vigencias aplicadas</h3>
+        @foreach (var v in Datos.Vigencias())
+        {
+            <div class="line" style="@(v.Antigua ? "color: var(--amb)" : "")">
+                <span style="display: inline-flex; gap: 6px; align-items: center; color: inherit">
+                    @if (v.Antigua) { <MudIcon Icon="@Icons.Material.Outlined.WarningAmber" Size="Size.Small" /> }
+                    @v.Nombre
+                </span>
+                <span class="num" style="font-weight: 700">@v.Viajes @(v.Viajes == 1 ? "viaje" : "viajes")</span>
+            </div>
+        }
+        <p class="muted" style="margin: 0; font-size: 12.5px; line-height: 1.5">El Excel para YPF lleva dos hojas: Resumen (esta tabla con totales e IVA) y Detalle (viaje por viaje).</p>
+    </div>
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public DatosLiquidacion Datos { get; set; } = default!;
+}

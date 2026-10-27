@@ -1,0 +1,162 @@
+@page "/liquidacion/nueva"
+@page "/resumen"
+@inject LiquidacionService Liquidaciones
+@inject ExportYpfService Export
+@inject IFileDialogService Archivos
+@inject AppSettings Settings
+@inject IDialogService Dialogos
+@inject ISnackbar Snackbar
+@inject NavigationManager Nav
+
+<PageHeader Crumb="@(EsResumen ? "Resumen" : "Liquidaciones")" Titulo="@(EsResumen ? $"Cuánto llevamos al {DateTime.Today:dd/MM/yyyy}" : "Generar liquidación")"
+            Subtitulo="@(_datos is null ? "" : $"{_datos.Viajes.Count} viajes pendientes con la tarifa de su fecha. Mirar este resumen no genera nada: la liquidación se crea solo si tocás Confirmar.")">
+    <Acciones>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Download" Disabled="@(_datos is null || _datos.Viajes.Count == 0)" OnClick="ExportarPrevia">
+            Exportar vista previa
+        </MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Check" OnClick="Confirmar"
+                   Disabled="@(_datos is null || _datos.Viajes.Count == 0 || _datos.ConErrores > 0 || _generando)">
+            Confirmar liquidación Nº @_proximoNumero
+        </MudButton>
+    </Acciones>
+</PageHeader>
+
+@if (_datos is null)
+{
+    <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+}
+else if (_datos.Viajes.Count == 0)
+{
+    @if (_datos.ViajesEnCurso > 0)
+    {
+        <div class="banner banner-ok" role="status">
+            <MudIcon Icon="@Icons.Material.Outlined.Info" />
+            <span class="grow"><strong>Todavía no hay viajes para liquidar, pero hay @_datos.ViajesEnCurso en curso por @Dinero.Fmt(_datos.EnCursoCent) estimado (sin IVA)</strong>:
+                isotanques retirados que todavía no salieron vacíos de YPF.</span>
+        </div>
+    }
+    else
+    {
+        <div class="card pad">No hay viajes pendientes. <a href="importar">Importá el Excel de viajes</a> para armar la próxima liquidación.</div>
+    }
+}
+else
+{
+    @if (_datos.ViajesEnCurso > 0)
+    {
+        <div class="banner banner-ok" role="status">
+            <MudIcon Icon="@Icons.Material.Outlined.Info" />
+            <span class="grow">
+                <strong>Además hay @_datos.ViajesEnCurso viaje(s) en curso por @Dinero.Fmt(_datos.EnCursoCent) estimado (sin IVA)</strong>:
+                isotanques retirados que todavía no salieron vacíos de YPF. No entran en este total; se liquidan cuando salgan, con la estadía completa.
+            </span>
+        </div>
+    }
+    @if (_datos.ConErrores > 0)
+    {
+        <div class="banner banner-error" role="alert">
+            <MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" />
+            <span class="grow">Hay @_datos.ConErrores viaje(s) con datos incompletos. <a href="pendientes">Completalos en Pendientes</a> para poder confirmar.</span>
+        </div>
+    }
+
+    <div class="card pad" style="display: flex; gap: 20px; align-items: center; flex-wrap: wrap">
+        <MudTextField T="string" @bind-Value="_oc" Label="Orden de compra" Variant="Variant.Outlined" Style="width: 220px; font-family: var(--mono)" />
+        <MudNumericField T="double" Value="_iva" ValueChanged="CambiarIva" Label="IVA" Variant="Variant.Outlined" Adornment="Adornment.End" AdornmentText="%" Style="width: 120px" Min="0" Max="100" />
+        <MudCheckBox T="bool" Value="_incluyeInterno" ValueChanged="CambiarInterno" Color="Color.Primary">
+            Incluir Interno @(_datos.InternoVigencia is null ? "" : $"· {_datos.InternoVigencia}") · <span class="num">@Dinero.Fmt(_datos.InternoCent)</span>
+        </MudCheckBox>
+        <MudTextField T="string" @bind-Value="_observacion" Label="Observación (opcional)" Variant="Variant.Outlined" Style="min-width: 260px; flex-grow: 1" />
+    </div>
+
+    <div class="split">
+        <section class="card" aria-label="Resumen por ruta">
+            <div class="card-head" style="padding-bottom: 0">
+                <MudToggleGroup T="string" @bind-Value="_vista" Color="Color.Primary" Size="Size.Small" CheckMark="false" Rounded="true">
+                    <MudToggleItem Value="@("resumen")" Text="Resumen por ruta" />
+                    <MudToggleItem Value="@("detalle")" Text="Detalle de viajes" />
+                </MudToggleGroup>
+                <span class="muted small">@(_vista == "detalle" ? "Viaje por viaje, como la hoja Detalle del Excel para YPF" : "Agrupado por ruta y tipo, como la hoja Resumen")</span>
+            </div>
+            <MudTabs Elevation="0" ApplyEffectsToContainer="true" PanelClass="pt-2" Color="Color.Transparent" SliderColor="Color.Primary">
+                @foreach (var cat in Categorias.Todas)
+                {
+                    <MudTabPanel Text="@($"{cat} · {_datos.ViajesDe(cat).Count()}")">
+                        @if (_vista == "detalle")
+                        {
+                            <DetalleViajesTabla Viajes="_datos.ViajesDe(cat)" />
+                        }
+                        else
+                        {
+                            <ResumenTabla Datos="_datos" Categoria="@cat" />
+                        }
+                    </MudTabPanel>
+                }
+            </MudTabs>
+        </section>
+        <TotalesLiquidacion Datos="_datos" />
+    </div>
+}
+
+@code {
+    private bool EsResumen => Nav.Uri.Contains("/resumen", StringComparison.OrdinalIgnoreCase);
+
+    private DatosLiquidacion? _datos;
+    private string _vista = "resumen";
+    private string? _oc, _observacion;
+    private double _iva;
+    private bool _incluyeInterno = true, _generando;
+    private int _proximoNumero = 1;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _iva = Settings.PorcentajeIva;
+        var lista = await Liquidaciones.ListarAsync();
+        _proximoNumero = (lista.Count == 0 ? 0 : lista.Max(l => l.Numero)) + 1;
+        _oc = lista.FirstOrDefault(l => l.OC is not null)?.OC;   // suele repetirse mes a mes
+        await Cargar();
+    }
+
+    private async Task Cargar() => _datos = await Liquidaciones.VistaPreviaAsync(_incluyeInterno, _iva);
+
+    private async Task CambiarInterno(bool v) { _incluyeInterno = v; await Cargar(); }
+    private async Task CambiarIva(double v) { _iva = v; await Cargar(); }
+
+    private void ExportarPrevia()
+    {
+        if (_datos is null) return;
+        var ruta = Archivos.GuardarExcel("Exportar vista previa", $"Liquidacion_vista_previa_{DateTime.Today:yyyy-MM-dd}.xlsx");
+        if (ruta is null) return;
+        Export.Exportar(new DatosLiquidacion
+        {
+            Viajes = _datos.Viajes, IncluyeInterno = _incluyeInterno, InternoCent = _datos.InternoCent,
+            PorcentajeIva = _iva, OC = _oc
+        }, ruta);
+        Archivos.AbrirArchivo(ruta);
+    }
+
+    private async Task Confirmar()
+    {
+        if (_datos is null) return;
+        var ok = await Dialogos.ShowMessageBox($"Confirmar liquidación Nº {_proximoNumero}",
+            $"Se liquidan {_datos.Viajes.Count} viajes por {Dinero.Fmt(_datos.TotalCent)} con IVA. Los importes quedan congelados.",
+            yesText: "Confirmar", cancelText: "Volver");
+        if (ok != true) return;
+
+        _generando = true;
+        try
+        {
+            var id = await Liquidaciones.GenerarAsync(_oc, _incluyeInterno, _iva, _observacion);
+            Snackbar.Add($"Liquidación Nº {_proximoNumero} generada.", Severity.Success);
+            var ruta = Archivos.GuardarExcel("Guardar el Excel para YPF", $"Liquidacion_{_proximoNumero:000}_GyT_{DateTime.Today:yyyy-MM}.xlsx");
+            if (ruta is not null)
+            {
+                Export.Exportar(await Liquidaciones.DatosAsync(id), ruta);
+                Archivos.AbrirArchivo(ruta);
+            }
+            Nav.NavigateTo("liquidaciones");
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+        finally { _generando = false; }
+    }
+}

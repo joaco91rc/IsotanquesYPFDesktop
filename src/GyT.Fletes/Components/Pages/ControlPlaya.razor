@@ -1,0 +1,173 @@
+@page "/isotanques/playa"
+@inject IsotanquesService Isotanques
+@inject ISnackbar Snackbar
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<PageHeader Crumb="Isotanques" Titulo="Control de playa"
+            Subtitulo="Recorré la playa y marcá lo que ves. Lo que movió el interno antes de que llegaras se registra todo junto.">
+    <Acciones>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Print" Disabled="@(_ciclos is null)" OnClick="ImprimirPlanilla">
+            Imprimir planilla de recorrida
+        </MudButton>
+    </Acciones>
+</PageHeader>
+
+@if (_ciclos is null)
+{
+    <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+}
+else
+{
+    <div class="card pad" style="display: flex; gap: 20px; align-items: center; flex-wrap: wrap">
+        <MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_fecha" Label="Fecha de los movimientos" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" Style="max-width: 240px" />
+        <span class="muted small" style="flex: 1; min-width: 260px">
+            Se usa para todos los movimientos de esta recorrida. Si alguno fue otro día (por ejemplo, el viernes), registralo desde Isotanques.
+        </span>
+    </div>
+
+    <section class="card" aria-label="Llenos que deberían estar en la playa">
+        <div class="card-head">
+            <div>
+                <h2>Llenos en la playa · @_llenos.Count</h2>
+                <span class="muted small">Destildá los que <strong>no</strong> están: se registran como "Entró a YPF" (la estadía corre del pedido a ese día).</span>
+            </div>
+            <span class="chip @(FaltanLlenos.Any() ? "chip-fix" : "chip-ok")">@FaltanLlenos.Count() entraron a YPF</span>
+        </div>
+        <MudTable T="IsotanqueCiclo" Items="_llenos" Elevation="0" Class="tabla" Dense="true">
+            <HeaderContent><MudTh>Está en la playa</MudTh><MudTh>Isotanque</MudTh><MudTh>Aditivo</MudTh><MudTh>Va a</MudTh><MudTh>Pedido</MudTh><MudTh>Retiro</MudTh><MudTh>Llegó</MudTh></HeaderContent>
+            <RowTemplate>
+                <MudTd><MudCheckBox T="bool" Value="@(!_faltan.Contains(context.Id))" ValueChanged="@(v => Marcar(_faltan, context.Id, !v))" Color="Color.Primary" /></MudTd>
+                <MudTd><span class="patente">@context.Isotanque</span></MudTd>
+                <MudTd>
+                    @context.Aditivo?.Nombre
+                    @if (context.Aditivo?.CargaPeligrosa == true) { <span class="chip chip-error" style="margin-left: 6px">Peligrosa</span> }
+                </MudTd>
+                <MudTd>@context.Planta?.Nombre</MudTd>
+                <MudTd Class="num">@context.FechaPedido.ToString("dd/MM")</MudTd>
+                <MudTd Class="num">@context.FechaRetiro?.ToString("dd/MM")</MudTd>
+                <MudTd Class="num">@context.FechaLlegadaPlaya?.ToString("dd/MM")</MudTd>
+            </RowTemplate>
+            <NoRecordsContent><span class="muted">No hay isotanques llenos en la playa según el sistema.</span></NoRecordsContent>
+        </MudTable>
+    </section>
+
+    <section class="card" aria-label="Isotanques en planta">
+        <div class="card-head">
+            <div>
+                <h2>En planta · @_enPlanta.Count</h2>
+                <span class="muted small">Tildá los que ya están vacíos en la playa y cargá la hora en que salieron (define la estadía de 14 hs).</span>
+            </div>
+            <span class="chip @(_volvieron.Count > 0 ? "chip-warn" : "chip-skip")">@_volvieron.Count salieron vacíos</span>
+        </div>
+        <MudTable T="IsotanqueCiclo" Items="_enPlanta" Elevation="0" Class="tabla" Dense="true">
+            <HeaderContent><MudTh>Volvió vacío</MudTh><MudTh>Isotanque</MudTh><MudTh>Aditivo</MudTh><MudTh>Planta</MudTh><MudTh>Entró</MudTh><MudTh>Hora de salida</MudTh></HeaderContent>
+            <RowTemplate>
+                <MudTd><MudCheckBox T="bool" Value="@_volvieron.Contains(context.Id)" ValueChanged="@(v => Marcar(_volvieron, context.Id, v))" Color="Color.Primary" /></MudTd>
+                <MudTd><span class="patente">@context.Isotanque</span></MudTd>
+                <MudTd>@context.Aditivo?.Nombre</MudTd>
+                <MudTd>@context.Planta?.Nombre</MudTd>
+                <MudTd Class="num">@context.FechaIngresoPlanta?.ToString("dd/MM")</MudTd>
+                <MudTd Style="min-width: 150px">
+                    @if (_volvieron.Contains(context.Id))
+                    {
+                        var id = context.Id;
+                        <HoraInput Time="@_horas.GetValueOrDefault(id)" TimeChanged="@(t => _horas[id] = t)" Margin="Margin.Dense" />
+                    }
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent><span class="muted">No hay isotanques en planta según el sistema.</span></NoRecordsContent>
+        </MudTable>
+    </section>
+
+    <section class="card" aria-label="Vacíos esperando devolución">
+        <div class="card-head">
+            <div>
+                <h2>Vacíos esperando devolución · @_vacios.Count</h2>
+                <span class="muted small">Tienen que estar en la playa. Si alguno no está, revisá si ya se devolvió.</span>
+            </div>
+        </div>
+        <MudTable T="IsotanqueCiclo" Items="_vacios" Elevation="0" Class="tabla" Dense="true">
+            <HeaderContent><MudTh>Isotanque</MudTh><MudTh>Aditivo</MudTh><MudTh>Estado</MudTh><MudTh>Salió vacío</MudTh></HeaderContent>
+            <RowTemplate>
+                <MudTd><span class="patente">@context.Isotanque</span></MudTd>
+                <MudTd>@context.Aditivo?.Nombre</MudTd>
+                <MudTd><span class="chip chip-warn">@context.Estado</span></MudTd>
+                <MudTd Class="num">@context.FechaSalidaVacio?.ToString("dd/MM")</MudTd>
+            </RowTemplate>
+            <NoRecordsContent><span class="muted">No hay vacíos esperando devolución.</span></NoRecordsContent>
+        </MudTable>
+    </section>
+
+    @if (_error is not null)
+    {
+        <div class="banner banner-error" role="alert"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span class="grow">@_error</span></div>
+    }
+
+    <PlanillaRecorrida Llenos="_llenos" EnPlanta="_enPlanta" Vacios="_vacios" />
+
+    <div class="card pad" style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap">
+        <span class="muted">@(Movimientos == 0 ? "La playa coincide con el sistema: no hay nada para registrar." : $"Se van a registrar {Movimientos} movimientos con fecha {_fecha:dd/MM/yyyy}.")</span>
+        <div class="actions">
+            <MudButton Variant="Variant.Outlined" Href="isotanques">Volver</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Check"
+                       Disabled="@(Movimientos == 0 || _guardando)" OnClick="Registrar">Registrar movimientos</MudButton>
+        </div>
+    </div>
+}
+
+@code {
+    private List<IsotanqueCiclo>? _ciclos;
+    private List<IsotanqueCiclo> _llenos = [], _enPlanta = [], _vacios = [];
+    private readonly HashSet<int> _faltan = [];
+    private readonly HashSet<int> _volvieron = [];
+    private readonly Dictionary<int, TimeSpan?> _horas = new();
+    private DateTime? _fecha = DateTime.Today;
+    private string? _error;
+    private bool _guardando;
+
+    private IEnumerable<int> FaltanLlenos => _faltan;
+    private int Movimientos => _faltan.Count + _volvieron.Count;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _ciclos = await Isotanques.ListarAsync();
+        _llenos = _ciclos.Where(c => c.Estado == EstadosIsotanque.LlenoPlaya).OrderBy(c => c.Isotanque).ToList();
+        _enPlanta = _ciclos.Where(c => c.Estado == EstadosIsotanque.EnPlanta).OrderBy(c => c.FechaIngresoPlanta).ToList();
+        _vacios = _ciclos.Where(c => c.Estado is EstadosIsotanque.VacioPlaya or EstadosIsotanque.DevolucionSolicitada or EstadosIsotanque.DevolucionProgramada)
+            .OrderBy(c => c.FechaSalidaVacio).ToList();
+    }
+
+    /// <summary>Abre el diálogo de impresión de Windows (permite imprimir o guardar como PDF).</summary>
+    private async Task ImprimirPlanilla() => await JS.InvokeVoidAsync("print");
+
+    private static void Marcar(HashSet<int> conjunto, int id, bool incluir)
+    {
+        if (incluir) conjunto.Add(id); else conjunto.Remove(id);
+    }
+
+    private async Task Registrar()
+    {
+        _error = null;
+        if (_fecha is null) { _error = "Elegí la fecha de los movimientos."; return; }
+        var fecha = DateOnly.FromDateTime(_fecha.Value);
+        var sinHora = _enPlanta.Where(c => _volvieron.Contains(c.Id) && _horas.GetValueOrDefault(c.Id) is null).Select(c => c.Isotanque).ToList();
+        if (sinHora.Count > 0) { _error = $"Falta la hora de salida de: {string.Join(", ", sinHora)}."; return; }
+
+        var pasos = new List<(int, AccionCiclo, DatosPaso)>();
+        foreach (var c in _llenos.Where(c => _faltan.Contains(c.Id)))
+            pasos.Add((c.Id, AccionCiclo.EntroPlanta, new DatosPaso { Fecha = fecha, PlantaId = c.PlantaId }));
+        foreach (var c in _enPlanta.Where(c => _volvieron.Contains(c.Id)))
+            pasos.Add((c.Id, AccionCiclo.SalioVacio, new DatosPaso { Fecha = fecha, Hora = TimeOnly.FromTimeSpan(_horas[c.Id]!.Value) }));
+
+        _guardando = true;
+        try
+        {
+            await Isotanques.EjecutarVariosAsync(pasos);
+            Snackbar.Add($"{pasos.Count} movimientos registrados. Los viajes ya se recalcularon.", Severity.Success);
+            Nav.NavigateTo("isotanques");
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _guardando = false; }
+    }
+}

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Liquidación de Fletes</title>
+    <base href="/" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+    <link href="_content/MudBlazor/MudBlazor.min.css" rel="stylesheet" />
+    <link href="css/app.css" rel="stylesheet" />
+</head>
+<body>
+    <!-- El "Cargando…" va adentro: Blazor lo reemplaza. Si la clase quedara en #app, centraría toda la app y cortaría la parte de arriba. -->
+    <div id="app"><div class="cargando">Cargando…</div></div>
+    <div id="blazor-error-ui">
+        Ocurrió un error. <a href="" class="reload">Recargar</a>
+        <a class="dismiss">✕</a>
+    </div>
+    <script src="_framework/blazor.webview.js"></script>
+    <script src="_content/MudBlazor/MudBlazor.min.js"></script>
+    <script>
+        // Al pegar una tabla copiada desde el mail (Outlook, Gmail…), el portapapeles trae también el HTML.
+        // Se toma la tabla real (fila por fila, celda por celda) y se pasa a .NET separada por tabulaciones.
+        window.gyt = {
+            pegarTablas: function (contenedor, dotnet) {
+                contenedor.addEventListener('paste', function (e) {
+                    var html = e.clipboardData && e.clipboardData.getData('text/html');
+                    if (!html || html.toLowerCase().indexOf('<table') < 0) return;
+                    var doc = new DOMParser().parseFromString(html, 'text/html');
+                    var lineas = [];
+                    doc.querySelectorAll('table').forEach(function (t) {
+                        if (t.querySelector('table')) return;   // tablas de diseño del mail que envuelven a otras
+                        Array.prototype.forEach.call(t.rows, function (tr) {
+                            var celdas = Array.prototype.map.call(tr.cells, function (c) {
+                                return (c.textContent || '').replace(/\s+/g, ' ').trim();
+                            });
+                            if (celdas.some(function (x) { return x.length > 0; })) lineas.push(celdas.join('\t'));
+                        });
+                    });
+                    if (lineas.length === 0) return;
+                    e.preventDefault();
+                    dotnet.invokeMethodAsync('PegadoTabla', lineas.join('\n'));
+                });
+            }
+        };
+    </script>
+</body>
+</html>

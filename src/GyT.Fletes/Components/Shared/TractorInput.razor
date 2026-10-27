@@ -1,0 +1,31 @@
+@inject MaestrosService Maestros
+
+@* Patente de tractor: sugiere los del maestro pero deja escribir uno nuevo (control interno, no bloquea). *@
+<MudAutocomplete T="string" Value="Value" ValueChanged="Cambio" SearchFunc="Buscar" Label="Tractor" Variant="Variant.Outlined"
+                 CoerceValue="true" Clearable="true" ResetValueOnEmptyText="true" MaxItems="30" ShowProgressIndicator="false"
+                 HelperText="@(Value is { Length: > 0 } && !_patentes.Contains(Patentes.Normalizar(Value)) ? "No está en Tractores (se guarda igual)" : null)" />
+
+@code {
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public EventCallback<string?> ValueChanged { get; set; }
+
+    private List<Tractor> _tractores = [];
+    private HashSet<string> _patentes = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _tractores = await Maestros.TractoresAsync(soloActivos: true);
+        _patentes = _tractores.Select(t => t.Patente).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private Task<IEnumerable<string>> Buscar(string? texto, CancellationToken _)
+    {
+        var q = _tractores.AsEnumerable();
+        if (!string.IsNullOrWhiteSpace(texto))
+            q = q.Where(t => t.Patente.Replace(" ", "").Contains(texto.Replace(" ", ""), StringComparison.OrdinalIgnoreCase)
+                          || (t.Descripcion?.Contains(texto, StringComparison.OrdinalIgnoreCase) ?? false));
+        return Task.FromResult(q.Select(t => t.Patente));
+    }
+
+    private Task Cambio(string? v) => ValueChanged.InvokeAsync(string.IsNullOrWhiteSpace(v) ? null : Patentes.Normalizar(v));
+}

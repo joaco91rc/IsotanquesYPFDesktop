@@ -1,0 +1,10 @@
+<Router AppAssembly="typeof(Routes).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)" />
+    </Found>
+    <NotFound>
+        <LayoutView Layout="typeof(MainLayout)">
+            <div class="card pad">No encontré esa pantalla. <a href="pendientes">Volver a pendientes</a></div>
+        </LayoutView>
+    </NotFound>
+</Router>

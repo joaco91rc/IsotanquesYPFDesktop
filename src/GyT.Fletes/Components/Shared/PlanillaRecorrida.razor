@@ -1,0 +1,70 @@
+@* Hoja para imprimir: solo se ve al imprimir (ver reglas @media print en app.css). Mismo orden que Control de playa. *@
+<div class="print-area">
+    <header class="pl-head">
+        <div>
+            <div class="pl-marca">G&amp;T Logística S.A.</div>
+            <h1>Planilla de recorrida de playa</h1>
+        </div>
+        <div class="pl-datos">
+            <div>Fecha: <span class="pl-linea">@DateTime.Today.ToString("dd/MM/yyyy")</span></div>
+            <div>Hora de recorrida: <span class="pl-linea pl-blanco"></span></div>
+            <div>Recorrió: <span class="pl-linea pl-blanco pl-ancha"></span></div>
+        </div>
+    </header>
+    <p class="pl-ayuda">Tildá lo que ves en la playa. Al volver, pasá las marcas a <strong>Isotanques › Control de playa</strong>: está en el mismo orden. (P) = carga peligrosa.</p>
+
+    <h2>1. Llenos en la playa (@Llenos.Count) — tildá los que están</h2>
+    <table>
+        <thead><tr><th class="pl-chk">Está</th><th>Isotanque</th><th>Aditivo</th><th>Va a</th><th>Llegó</th></tr></thead>
+        <tbody>
+            @foreach (var c in Llenos)
+            {
+                <tr><td class="pl-chk"><span class="pl-box"></span></td><td class="pl-iso">@c.Isotanque</td><td>@Aditivo(c)</td><td>@c.Planta?.Nombre</td><td>@c.FechaLlegadaPlaya?.ToString("dd/MM")</td></tr>
+            }
+            @if (Llenos.Count == 0) { <tr><td colspan="5" class="pl-vacio">Sin isotanques llenos en la playa según el sistema.</td></tr> }
+        </tbody>
+    </table>
+
+    <h2>2. En planta (@EnPlanta.Count) — tildá los que volvieron vacíos y anotá la hora de salida</h2>
+    <table>
+        <thead><tr><th class="pl-chk">Volvió</th><th>Isotanque</th><th>Aditivo</th><th>Planta</th><th>Entró</th><th>Hora de salida</th></tr></thead>
+        <tbody>
+            @foreach (var c in EnPlanta)
+            {
+                <tr><td class="pl-chk"><span class="pl-box"></span></td><td class="pl-iso">@c.Isotanque</td><td>@Aditivo(c)</td><td>@c.Planta?.Nombre</td><td>@c.FechaIngresoPlanta?.ToString("dd/MM")</td><td class="pl-hora">____ : ____</td></tr>
+            }
+            @if (EnPlanta.Count == 0) { <tr><td colspan="6" class="pl-vacio">Sin isotanques en planta según el sistema.</td></tr> }
+        </tbody>
+    </table>
+
+    <h2>3. Vacíos esperando devolución (@Vacios.Count) — tildá los que están</h2>
+    <table>
+        <thead><tr><th class="pl-chk">Está</th><th>Isotanque</th><th>Aditivo</th><th>Estado</th><th>Salió vacío</th></tr></thead>
+        <tbody>
+            @foreach (var c in Vacios)
+            {
+                <tr><td class="pl-chk"><span class="pl-box"></span></td><td class="pl-iso">@c.Isotanque</td><td>@Aditivo(c)</td><td>@c.Estado</td><td>@c.FechaSalidaVacio?.ToString("dd/MM")</td></tr>
+            }
+            @if (Vacios.Count == 0) { <tr><td colspan="5" class="pl-vacio">Sin vacíos esperando devolución.</td></tr> }
+        </tbody>
+    </table>
+
+    <h2>4. Isotanques que están en la playa y no figuran arriba</h2>
+    <table>
+        <thead><tr><th>Isotanque</th><th>Lleno / vacío</th><th>Observaciones</th></tr></thead>
+        <tbody>
+            @for (var i = 0; i < 5; i++) { <tr class="pl-libre"><td></td><td></td><td></td></tr> }
+        </tbody>
+    </table>
+
+    <footer class="pl-pie">Generada por Liquidación de Fletes el @DateTime.Now.ToString("dd/MM/yyyy HH:mm")</footer>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public List<IsotanqueCiclo> Llenos { get; set; } = [];
+    [Parameter, EditorRequired] public List<IsotanqueCiclo> EnPlanta { get; set; } = [];
+    [Parameter, EditorRequired] public List<IsotanqueCiclo> Vacios { get; set; } = [];
+
+    private static string Aditivo(IsotanqueCiclo c) =>
+        (c.Aditivo?.Nombre ?? "") + (c.Aditivo?.CargaPeligrosa == true ? " (P)" : "");
+}

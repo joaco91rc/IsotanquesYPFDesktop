@@ -1,0 +1,22 @@
+@* Qué hacer con la(s) carta(s) recién generada(s): imprimir ya, dejar en la cola o solo registrar (ya impresa por otro lado). *@
+<div class="stack" style="gap: 6px">
+    <MudToggleGroup T="ModoCarta" Value="Modo" ValueChanged="Cambio" Color="Color.Primary" Size="Size.Small" CheckMark="false" Rounded="true">
+        <MudToggleItem Value="ModoCarta.Imprimir" Text="Imprimir ahora" />
+        <MudToggleItem Value="ModoCarta.Cola" Text="Agregar a la cola" />
+        <MudToggleItem Value="ModoCarta.YaImpresa" Text="@(Plural ? "Ya están impresas" : "Ya está impresa")" />
+    </MudToggleGroup>
+    <span class="muted small">@(Modo switch
+    {
+        ModoCarta.Imprimir => "Se abre la impresión al guardar. Semi, tractor y chofer los completa tráfico a mano.",
+        ModoCarta.Cola => "Queda en la cola de impresión. Después imprimís todas juntas desde Cartas de porte › Imprimir cola.",
+        _ => "Se hizo a mano o en otra PC: solo se registra el número. Figura como \"impresa aparte\" y se puede reimprimir."
+    })</span>
+</div>
+
+@code {
+    [Parameter] public ModoCarta Modo { get; set; }
+    [Parameter] public EventCallback<ModoCarta> ModoChanged { get; set; }
+    [Parameter] public bool Plural { get; set; }
+
+    private Task Cambio(ModoCarta m) => ModoChanged.InvokeAsync(m);
+}

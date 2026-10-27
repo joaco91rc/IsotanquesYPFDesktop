@@ -1,0 +1,86 @@
+@inject TalonariosService Talonarios
+@inject IDialogService Dialogos
+@inject ISnackbar Snackbar
+
+<section class="card" aria-label="Talonarios de remitos">
+    <div class="card-head">
+        <div>
+            <h2>Talonarios de remitos (carta de porte)</h2>
+            <span class="muted small">Cargá el próximo talonario apenas llegue de la imprenta: cuando el actual se termine o se le venza el CAI, el sistema sigue solo con el siguiente.</span>
+        </div>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" OnClick="@(() => Editar(null))">Agregar talonario</MudButton>
+    </div>
+    @foreach (var (bloquea, texto) in Talonarios.Avisos())
+    {
+        <div class="banner @(bloquea ? "banner-error" : "banner-warn")" style="margin: 0 16px 12px"><MudIcon Icon="@Icons.Material.Outlined.WarningAmber" /><span>@texto</span></div>
+    }
+    <MudTable T="TalonarioResumen" Items="_lista" Elevation="0" Class="tabla" Dense="true" Loading="_lista is null">
+        <HeaderContent>
+            <MudTh>Numeración</MudTh><MudTh>C.A.I.</MudTh><MudTh>Vence</MudTh><MudTh Class="right">Usados</MudTh>
+            <MudTh Class="right">Quedan</MudTh><MudTh>Estado</MudTh><MudTh>Observaciones</MudTh><MudTh Class="right"></MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd><span class="num" style="font-weight: 800">@context.T.Desde – @context.T.Hasta</span></MudTd>
+            <MudTd><span style="font-family: var(--mono)">@context.T.Cai</span></MudTd>
+            <MudTd Class="num">@context.T.Vencimiento?.ToString("dd/MM/yyyy")</MudTd>
+            <MudTd Class="right num">@context.Usados</MudTd>
+            <MudTd Class="right num">@(context.Estado is EstadoTalonario.Vencido ? "—" : context.Quedan.ToString())</MudTd>
+            <MudTd>
+                @switch (context.Estado)
+                {
+                    case EstadoTalonario.EnUso:
+                        <span class="chip chip-ok">En uso</span>
+                        break;
+                    case EstadoTalonario.Proximo:
+                        <span class="chip chip-eventual">Próximo</span>
+                        break;
+                    case EstadoTalonario.Agotado:
+                        <span class="chip chip-skip">Terminado</span>
+                        break;
+                    default:
+                        <span class="chip chip-error">CAI vencido</span>
+                        break;
+                }
+            </MudTd>
+            <MudTd><span class="small">@context.T.Observaciones</span></MudTd>
+            <MudTd Class="right" Style="white-space: nowrap">
+                <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="Editar" OnClick="@(() => Editar(context.T))" />
+                @if (context.Usados == 0)
+                {
+                    <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Color="Color.Error" aria-label="Borrar" OnClick="@(() => Borrar(context.T))" />
+                }
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent><span class="muted">No hay talonarios cargados.</span></NoRecordsContent>
+    </MudTable>
+</section>
+
+@code {
+    private List<TalonarioResumen>? _lista;
+
+    protected override async Task OnInitializedAsync() => _lista = await Talonarios.ResumenAsync();
+
+    private async Task Editar(Talonario? t)
+    {
+        var copia = t is null ? new Talonario() : AbmCampo.Clonar(t);
+        var p = new DialogParameters<TalonarioDialog> { { x => x.Talonario, copia } };
+        var dlg = await Dialogos.ShowAsync<TalonarioDialog>(t is null ? "Agregar talonario" : "Editar talonario", p,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        if (await dlg.Result is { Canceled: false })
+        {
+            Snackbar.Add("Talonario guardado.", Severity.Success);
+            _lista = await Talonarios.ResumenAsync();
+        }
+    }
+
+    private async Task Borrar(Talonario t)
+    {
+        if (await Dialogos.ShowMessageBox("Borrar talonario", $"Se borra el talonario {t.Desde}–{t.Hasta}.", yesText: "Borrar", cancelText: "Cancelar") != true) return;
+        try
+        {
+            await Talonarios.EliminarAsync(t.Id);
+            _lista = await Talonarios.ResumenAsync();
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+}

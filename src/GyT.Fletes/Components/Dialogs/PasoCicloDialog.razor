@@ -1,0 +1,177 @@
+@inject IsotanquesService Isotanques
+@inject MaestrosService Maestros
+@inject CartaPorteService Cartas
+
+<MudDialog>
+    <DialogContent>
+        <div class="stack" style="padding-top: 4px">
+            <div class="muted small">
+                <span class="patente">@Ciclo.Isotanque</span> · @Ciclo.Aditivo?.Nombre
+                @if (Ciclo.Aditivo?.CargaPeligrosa == true) { <span class="chip chip-error" style="margin-left: 6px">Peligrosa</span> }
+                @if (Ciclo.Aditivo?.RequiereCalentamiento == true) { <span class="chip chip-eventual" style="margin-left: 6px">Calienta</span> }
+            </div>
+
+            @if (EsCarta)
+            {
+                @foreach (var (bloquea, texto) in Cartas.Avisos(_d.CartaPorte))
+                {
+                    <div class="banner @(bloquea ? "banner-error" : "banner-warn")"><MudIcon Icon="@Icons.Material.Outlined.WarningAmber" /><span>@texto</span></div>
+                }
+                <MudTextField T="string" @bind-Value="_d.CartaPorte" Label="Número de carta de porte (remito)" Variant="Variant.Outlined" AutoFocus="true" Required="true"
+                              Immediate="true" HelperText="Fijate que coincida con el número preimpreso del remito que vas a usar" />
+            }
+
+            @if (Accion == AccionCiclo.CartaRetiro)
+            {
+                <span class="muted small">Pedido de YPF para el <strong>@Ciclo.FechaPedido.ToString("dd/MM/yyyy")</strong>. Si lo retiran antes, poné la fecha real: la estadía igual corre desde el pedido.</span>
+            }
+            @if (Accion == AccionCiclo.LlegoPlaya)
+            {
+                <FechaInput @bind-Fecha="_fechaRetiro" Label="Lo retiraron el"
+                            HelperText="@($"Confirmá la fecha que figura en la carta. Pedido de YPF: {Ciclo.FechaPedido:dd/MM/yyyy} (puede retirarse antes).")" />
+            }
+
+            <MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_fecha" Label="@EtiquetaFecha" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" />
+
+            @if (Accion == AccionCiclo.EntroPlanta && _fecha is { } fe)
+            {
+                var entrada = DateOnly.FromDateTime(fe);
+                var dias = IsotanquesService.DiasPedidoAEntrada(Ciclo.FechaPedido, entrada);
+                <div class="banner @(dias > 0 ? "banner-warn" : "banner-ok")">
+                    <MudIcon Icon="@Icons.Material.Outlined.Schedule" />
+                    <span>
+                        Pedido @Ciclo.FechaPedido.ToString("dd/MM") → entró a YPF @entrada.ToString("dd/MM"):
+                        @if (entrada < Ciclo.FechaPedido) { <strong>entró antes del pedido, sin estadía.</strong> }
+                        else if (dias == 0) { <strong>mismo día, sin estadía.</strong> }
+                        else { <strong>@dias @(dias == 1 ? "día" : "días") desde el pedido</strong> <span>(la estadía de la carta de retiro se calcula con esto).</span> }
+                    </span>
+                </div>
+            }
+
+            @if (Accion == AccionCiclo.SalioVacio)
+            {
+                <HoraInput @bind-Time="_hora" Label="Hora de salida" Required="true"
+                           HelperText="Escribila (ej. 15:30). A las 14:01 o más suma estadía de 14 hs en la carta de retiro" />
+            }
+
+            @if (Accion == AccionCiclo.CartaRetiro)
+            {
+                <Combo TValue="int?" @bind-Value="_d.LugarId" Label="Retira en" Items="@(_lugares.Where(l => !l.EsPlantaDescarga).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
+            }
+            @if (Accion is AccionCiclo.CartaRetiro or AccionCiclo.EntroPlanta)
+            {
+                <Combo TValue="int?" @bind-Value="_d.PlantaId" Label="Planta de descarga" Items="@(_lugares.Where(l => l.EsPlantaDescarga).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
+            }
+            @if (Accion == AccionCiclo.ProgramarDevolucion)
+            {
+                <Combo TValue="int?" @bind-Value="_d.LugarId" Label="Lugar de devolución" Items="@(_lugares.Where(l => !l.EsPlantaDescarga).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
+            }
+
+            @if (VuelveCarta)
+            {
+                <span class="muted small">Copiá los datos que completó tráfico en la carta de porte @(Accion == AccionCiclo.LlegoPlaya ? Ciclo.CartaPorteRetiro : Ciclo.CartaPorteDevolucion).</span>
+                <MudGrid Spacing="2">
+                    <MudItem xs="12" sm="6">
+                        <Combo TValue="int?" @bind-Value="_d.SemiId" Label="Semi" Items="@(_semis.Select(s => new ComboItem<int?>(s.Id, $"{s.Patente} · {s.Tipo}")))" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6"><TractorInput @bind-Value="_d.Tractor" /></MudItem>
+                    <MudItem xs="12">
+                        <Combo TValue="int?" @bind-Value="_d.ChoferId" Label="Chofer" Clearable="true" Items="@(_choferes.Select(c => new ComboItem<int?>(c.Id, c.Etiqueta)))" />
+                    </MudItem>
+                    @if (Accion == AccionCiclo.Devuelto)
+                    {
+                        <MudItem xs="12" sm="6">
+                            <MudTextField T="string" @bind-Value="_d.ReporteLavadero" Label="Nº reporte de lavadero" Variant="Variant.Outlined"
+                                          HelperText="Si todavía no lo tenés, lo cargás después en Devoluciones" />
+                        </MudItem>
+                    }
+                </MudGrid>
+                <span class="muted small">@(Accion == AccionCiclo.LlegoPlaya
+                    ? "Al guardar se crea el viaje en Pendientes como \"en curso\": se liquida cuando el isotanque sale vacío de YPF, así entran completas la estadía (pedido → entrada a YPF) y la de 14 hs."
+                    : "Al guardar se crea el viaje de devolución en Pendientes, listo para liquidar.")</span>
+            }
+            @if (EsCarta)
+            {
+                <SelectorModoCarta @bind-Modo="_modo" />
+            }
+
+            @if (_error is not null)
+            {
+                <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_error</span></div>
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialogo.Cancel())">Cancelar</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_guardando" OnClick="Guardar">Guardar</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    [Parameter] public IsotanqueCiclo Ciclo { get; set; } = default!;
+    [Parameter] public AccionCiclo Accion { get; set; }
+
+    private readonly DatosPaso _d = new();
+    private DateTime? _fecha = DateTime.Today;
+    private TimeSpan? _hora;
+    private DateOnly? _fechaRetiro;
+    private List<Lugar> _lugares = [];
+    private List<Semi> _semis = [];
+    private List<Chofer> _choferes = [];
+    private string? _error;
+    private bool _guardando;
+
+    private bool EsCarta => Accion is AccionCiclo.CartaRetiro or AccionCiclo.ProgramarDevolucion;
+    private ModoCarta _modo = ModoCarta.Imprimir;
+    private bool VuelveCarta => Accion is AccionCiclo.LlegoPlaya or AccionCiclo.Devuelto;
+
+    private string EtiquetaFecha => Accion switch
+    {
+        AccionCiclo.CartaRetiro => "Fecha de retiro",
+        AccionCiclo.LlegoPlaya => "Llegó a la playa el",
+        AccionCiclo.EntroPlanta => "Entró a YPF el",
+        AccionCiclo.SalioVacio => "Salió vacío el",
+        AccionCiclo.SolicitarDevolucion => "Pedí la devolución el",
+        AccionCiclo.ProgramarDevolucion => "Fecha de devolución (la que informó YPF)",
+        _ => "Devuelto el"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        _lugares = await Maestros.LugaresAsync(soloActivos: true);
+        _semis = await Maestros.SemisAsync(soloActivos: true);
+        _choferes = await Maestros.ChoferesAsync(soloActivos: true);
+        if (EsCarta) _d.CartaPorte = await Cartas.SiguienteNumeroAsync();
+        _d.PlantaId = Ciclo.PlantaId ?? _lugares.FirstOrDefault(l => l.EsPlantaDescarga && l.Nombre == "CILE")?.Id;
+        if (Accion == AccionCiclo.CartaRetiro)
+        {
+            _d.LugarId = _lugares.FirstOrDefault(l => l.Nombre == "EXOLOGISTICA")?.Id;
+        }
+        if (Accion == AccionCiclo.LlegoPlaya) _fechaRetiro = Ciclo.FechaRetiro;
+        if (Accion == AccionCiclo.Devuelto && Ciclo.FechaDevolucionProgramada is { } p) _fecha = p.ToDateTime(TimeOnly.MinValue);
+        if (Accion == AccionCiclo.Devuelto) _d.ReporteLavadero = Ciclo.ReporteLavadero;
+    }
+
+    private async Task Guardar()
+    {
+        _error = null;
+        if (_fecha is null) { _error = "Elegí la fecha."; return; }
+        _d.Fecha = DateOnly.FromDateTime(_fecha.Value);
+        _d.Hora = _hora is { } h ? TimeOnly.FromTimeSpan(h) : null;
+        _d.YaImpresa = _modo == ModoCarta.YaImpresa;
+        if (Accion == AccionCiclo.LlegoPlaya)
+        {
+            if (_fechaRetiro is null) { _error = "Cargá la fecha en que lo retiraron."; return; }
+            _d.FechaRetiro = _fechaRetiro;
+        }
+        _guardando = true;
+        try
+        {
+            await Isotanques.EjecutarAsync(Ciclo.Id, Accion, _d);
+            Dialogo.Close(DialogResult.Ok(_modo));
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _guardando = false; }
+    }
+}

@@ -1,0 +1,6 @@
+@page "/choferes"
+@inject MaestrosService Maestros
+
+<AbmGenerico TItem="Chofer" Titulo="Choferes" Singular="chofer"
+             Subtitulo="Control interno de G&T: no cambia el importe ni sale en el Excel para YPF."
+             Cargar="@(() => Maestros.ChoferesAsync())" Guardar="Maestros.GuardarChoferAsync" />

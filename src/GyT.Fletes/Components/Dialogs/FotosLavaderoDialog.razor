@@ -1,0 +1,169 @@
+@inject AdjuntosService Adjuntos
+@inject IFileDialogService Archivos
+@inject ISnackbar Snackbar
+@inject IDialogService Dialogos
+
+<MudDialog>
+    <DialogContent>
+        <div class="stack" style="padding-top: 4px">
+            <div class="muted small">
+                <span class="patente">@Ciclo.Isotanque</span> · @Ciclo.Aditivo?.Nombre
+                @if (Ciclo.ReporteLavadero is { } n) { <span> · reporte de lavadero <strong>@n</strong></span> }
+            </div>
+
+            <div class="actions">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AddPhotoAlternate" Disabled="_trabajando" OnClick="Agregar">
+                    Agregar foto o PDF
+                </MudButton>
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ContentPaste" Disabled="_trabajando" OnClick="Pegar">
+                    Pegar del portapapeles
+                </MudButton>
+                <span class="muted small">Sirve para una foto copiada de WhatsApp o una captura.</span>
+            </div>
+
+            @if (_lista is null)
+            {
+                <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+            }
+            else if (_lista.Count == 0)
+            {
+                <div class="banner banner-warn"><MudIcon Icon="@Icons.Material.Outlined.NoPhotography" /><span>Todavía no hay foto del reporte de lavadero.</span></div>
+            }
+            else
+            {
+                @if (_vista is not null)
+                {
+                    <div style="border: 1px solid var(--borde, #E3E3E5); border-radius: 12px; overflow: hidden; background: #F6F6F7; text-align: center">
+                        <img src="@_vista" alt="Reporte de lavadero" style="max-width: 100%; max-height: 58vh; display: block; margin: 0 auto" />
+                    </div>
+                }
+                <div style="display: flex; gap: 10px; flex-wrap: wrap">
+                    @foreach (var a in _lista)
+                    {
+                        var adj = a;
+                        <div style="border: 2px solid @(adj.Id == _seleccion ? "var(--mud-palette-primary)" : "#E3E3E5"); border-radius: 10px; padding: 6px; width: 150px">
+                            <div style="cursor: pointer; height: 90px; display: flex; align-items: center; justify-content: center; background: #F6F6F7; border-radius: 6px; overflow: hidden"
+                                 @onclick="@(() => Ver(adj))">
+                                @if (adj.EsImagen && _miniaturas.TryGetValue(adj.Id, out var src))
+                                {
+                                    <img src="@src" alt="@adj.Nombre" style="max-width: 100%; max-height: 90px" />
+                                }
+                                else
+                                {
+                                    <MudIcon Icon="@Icons.Material.Outlined.PictureAsPdf" Color="Color.Error" Style="font-size: 40px" />
+                                }
+                            </div>
+                            <div class="small" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis" title="@adj.Nombre">@adj.Nombre</div>
+                            <div class="muted small num">@adj.Fecha.ToString("dd/MM HH:mm") · @(adj.Bytes / 1024) KB</div>
+                            <div style="display: flex; justify-content: space-between">
+                                <MudTooltip Text="Abrir con el visor de Windows (zoom, imprimir)">
+                                    <MudIconButton Icon="@Icons.Material.Outlined.OpenInNew" Size="Size.Small" aria-label="Abrir" OnClick="@(() => Abrir(adj))" />
+                                </MudTooltip>
+                                <MudTooltip Text="Borrar">
+                                    <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Color="Color.Error" aria-label="Borrar" OnClick="@(() => Borrar(adj))" />
+                                </MudTooltip>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => Dialogo.Close(DialogResult.Ok(_lista?.Count ?? 0)))">Listo</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    [Parameter] public IsotanqueCiclo Ciclo { get; set; } = default!;
+
+    private List<AdjuntoInfo>? _lista;
+    private readonly Dictionary<int, string> _miniaturas = [];
+    private int? _seleccion;
+    private string? _vista;
+    private bool _trabajando;
+
+    protected override async Task OnInitializedAsync() => await Cargar();
+
+    private async Task Cargar()
+    {
+        _lista = await Adjuntos.ListarAsync(Ciclo.Id);
+        foreach (var a in _lista.Where(a => a.EsImagen && !_miniaturas.ContainsKey(a.Id)))
+        {
+            var (datos, tipo, _) = await Adjuntos.LeerAsync(a.Id);
+            _miniaturas[a.Id] = $"data:{tipo};base64,{Convert.ToBase64String(datos)}";
+        }
+        var primera = _lista.FirstOrDefault(a => a.Id == _seleccion) ?? _lista.LastOrDefault(a => a.EsImagen);
+        _seleccion = primera?.Id;
+        _vista = primera is not null && _miniaturas.TryGetValue(primera.Id, out var src) ? src : null;
+    }
+
+    private async Task Ver(AdjuntoInfo a)
+    {
+        if (!a.EsImagen) { await Abrir(a); return; }
+        _seleccion = a.Id;
+        _vista = _miniaturas.GetValueOrDefault(a.Id);
+    }
+
+    private async Task Agregar()
+    {
+        var rutas = Archivos.AbrirAdjuntos("Foto del reporte de lavadero");
+        if (rutas.Length == 0) return;
+        await Trabajar(async () =>
+        {
+            var n = await Adjuntos.AgregarArchivosAsync(Ciclo.Id, rutas);
+            Snackbar.Add(n == 1 ? "Foto agregada." : $"{n} archivos agregados.", Severity.Success);
+            _seleccion = null;
+        });
+    }
+
+    private async Task Pegar()
+    {
+        var (imagen, rutas) = Archivos.LeerPortapapeles();
+        var validas = rutas.Where(r => AdjuntosService.Extensiones.Contains(System.IO.Path.GetExtension(r).ToLowerInvariant())).ToArray();
+        if (imagen is null && validas.Length == 0)
+        {
+            Snackbar.Add("No hay una imagen copiada. En WhatsApp: clic derecho en la foto › Copiar imagen.", Severity.Warning);
+            return;
+        }
+        await Trabajar(async () =>
+        {
+            if (imagen is not null) await Adjuntos.AgregarImagenAsync(Ciclo.Id, imagen);
+            else await Adjuntos.AgregarArchivosAsync(Ciclo.Id, validas);
+            Snackbar.Add("Foto pegada.", Severity.Success);
+            _seleccion = null;
+        });
+    }
+
+    private async Task Abrir(AdjuntoInfo a)
+    {
+        try { Archivos.AbrirArchivo(await Adjuntos.ArchivoTemporalAsync(a.Id)); }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+
+    private async Task Borrar(AdjuntoInfo a)
+    {
+        if (await Dialogos.ShowMessageBox("Borrar foto", $"Se borra {a.Nombre} del isotanque {Ciclo.Isotanque}.", yesText: "Borrar", cancelText: "Cancelar") != true) return;
+        await BorrarConfirmado(a);
+    }
+
+    private async Task BorrarConfirmado(AdjuntoInfo a) => await Trabajar(async () =>
+    {
+        await Adjuntos.EliminarAsync(a.Id);
+        _miniaturas.Remove(a.Id);
+        if (_seleccion == a.Id) _seleccion = null;
+    });
+
+    private async Task Trabajar(Func<Task> accion)
+    {
+        _trabajando = true;
+        try
+        {
+            await accion();
+            await Cargar();
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+        finally { _trabajando = false; }
+    }
+}

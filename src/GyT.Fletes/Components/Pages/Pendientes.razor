@@ -1,0 +1,297 @@
+@page "/pendientes"
+@inject LiquidacionService Liquidaciones
+@inject CalculoViajeService Calculo
+@inject IDialogService Dialogos
+@inject ISnackbar Snackbar
+@inject NavigationManager Nav
+@inject CargasPuertoService CargasPuerto
+@inject IFileDialogService Archivos
+
+<PageHeader Crumb="Inicio" Titulo="Viajes pendientes"
+            Subtitulo="Todo lo que está acá entra en la próxima liquidación, sin importar el mes del viaje.">
+    <Acciones>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.DirectionsBoat" OnClick="ImportarCargasPuerto">Importar cargas de puerto</MudButton>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Summarize" Href="resumen">Ver resumen</MudButton>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.UploadFile" Href="importar">Importar Excel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" Href="liquidacion/nueva"
+                   Disabled="@(_datos is null || _datos.Viajes.Count == 0)">Generar liquidación</MudButton>
+    </Acciones>
+</PageHeader>
+
+@if (_datos is null)
+{
+    <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+}
+else
+{
+    <section class="grid4" aria-label="Indicadores">
+        <Kpi Etiqueta="Viajes pendientes" Valor="@_datos.Viajes.Count.ToString()" Icono="@Icons.Material.Outlined.ListAlt" Tono="rojo"
+             Detalle="@($"{_datos.Viajes.Count(v => v.EsNormal == true)} Normal · {_datos.Viajes.Count(v => v.EsNormal != true)} Eventual")" />
+        <Kpi Etiqueta="Llevamos hasta hoy (con IVA)" Valor="@Dinero.Fmt(_liquidable.TotalCent)" Icono="@Icons.Material.Outlined.ReceiptLong" Tono="rojo"
+             Detalle="@(_liquidable.Viajes.Count == 0
+                 ? $"Sin viajes para liquidar. Al liquidar se suma el Interno ({Dinero.Fmt(_datos.InternoCent)} + IVA)"
+                 : $"{Dinero.Fmt(_liquidable.SubtotalCent)} sin IVA · incluye Interno" + (_datos.Viajes.Count(v => v.EnCurso) > 0 ? $" · más {_datos.Viajes.Count(v => v.EnCurso)} en curso" : ""))" />
+        <Kpi Etiqueta="Estadías" Valor="@Dinero.Fmt(_datos.EstadiasCent + _datos.Estadia14Cent)" Icono="@Icons.Material.Outlined.CalendarMonth" Tono="naranja"
+             Detalle="@($"Incluye {_datos.Viajes.Count(v => v.AplicaEstadia14)} estadía(s) de 14 hs")" />
+        <Kpi Etiqueta="Para revisar" Valor="@((_datos.ConErrores + _avisos.Count).ToString())" Icono="@Icons.Material.Outlined.WarningAmber"
+             Tono="@(_datos.ConErrores > 0 ? "rojo" : "amb")"
+             Detalle="@(_datos.ConErrores > 0 ? $"{_datos.ConErrores} bloquean la liquidación" : "No bloquean la liquidación")" />
+    </section>
+
+    @if (_datos.ConErrores > 0)
+    {
+        <div class="banner banner-error" role="alert">
+            <MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" />
+            <div class="grow">
+                <strong>@_datos.ConErrores viaje(s) con datos incompletos.</strong> Hacé clic en el viaje para completarlo.
+                <ul>
+                    @foreach (var v in _datos.Viajes.Where(v => v.ErrorCalculo is not null).Take(4))
+                    {
+                        <li>Carta de porte @v.CartaPorte (@v.Ruta): @v.ErrorCalculo</li>
+                    }
+                </ul>
+            </div>
+        </div>
+    }
+    @if (_avisos.Count > 0)
+    {
+        <div class="banner banner-warn" role="status">
+            <MudIcon Icon="@Icons.Material.Outlined.WarningAmber" />
+            <div class="grow">
+                <ul style="margin: 0">
+                    @foreach (var (v, msg) in _avisos.Take(4))
+                    {
+                        <li><strong>Carta de porte @v.CartaPorte:</strong> @msg</li>
+                    }
+                </ul>
+                @if (_avisos.Count > 4) { <span class="small">y @(_avisos.Count - 4) más (filtro "Para revisar").</span> }
+            </div>
+        </div>
+    }
+
+    <section class="card" aria-label="Listado de viajes pendientes">
+        <MudTabs Elevation="0" @bind-ActivePanelIndex="_solapa" Color="Color.Transparent" SliderColor="Color.Primary">
+            @foreach (var cat in Categorias.Todas)
+            {
+                var n = _datos.Viajes.Count(v => v.Categoria == cat);
+                var total = _datos.Viajes.Where(v => v.Categoria == cat && !v.EnCurso).Sum(v => v.TotalCalculadoCent);
+                <MudTabPanel Text="@($"{cat} · {n} · {Dinero.Fmt(total)}" + (cat == Categorias.Abastecimiento && _cargas.Count > 0 ? $" · {_cargas.Count} a completar" : ""))" />
+            }
+        </MudTabs>
+        @if (_solapa == 1)
+        {
+            <div class="card-head" style="border-bottom: 1px solid var(--line)">
+                <div>
+                    <h2 style="font-size: 16px">Cargas de puerto a completar · @_cargas.Count</h2>
+                    <span class="muted small">Vienen del Excel de YPF. Cuando se hace el viaje, completá semi, tractor y chofer y pasa a la lista de abajo.</span>
+                </div>
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Add" OnClick="@(() => NuevoAbastecimiento(null))">Viaje sin Excel</MudButton>
+            </div>
+            @if (_cargas.Count > 0)
+            {
+                <MudTable T="CargaPuerto" Items="_cargas" Dense="true" Elevation="0" Class="tabla" Hover="true">
+                    <HeaderContent>
+                        <MudTh>Contenedor</MudTh><MudTh>Producto</MudTh><MudTh>CILE Nº</MudTh><MudTh>Desde</MudTh>
+                        <MudTh>Salida de puerto</MudTh><MudTh>Vence forzoso</MudTh><MudTh Class="right"></MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd><span class="patente">@context.Contenedor</span></MudTd>
+                        <MudTd>@context.Producto</MudTd>
+                        <MudTd><span style="font-family: var(--mono); font-size: 12.5px">@context.InternoCile</span></MudTd>
+                        <MudTd>@(context.Origen?.Nombre ?? context.Terminal)</MudTd>
+                        <MudTd Class="num">@(context.SalidaPuerto?.ToString("dd/MM") ?? "—")</MudTd>
+                        <MudTd Class="num">@(context.VencimientoForzoso?.ToString("dd/MM") ?? "—")</MudTd>
+                        <MudTd Class="right" Style="white-space: nowrap">
+                            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => NuevoAbastecimiento(context))">Completar viaje</MudButton>
+                            <MudTooltip Text="Borrar (no se hizo)">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Color="Color.Error" aria-label="Borrar" OnClick="@(() => BorrarCarga(context))" />
+                            </MudTooltip>
+                        </MudTd>
+                    </RowTemplate>
+                </MudTable>
+            }
+        }
+        <div class="card-head">
+            <MudToggleGroup T="string" @bind-Value="_filtro" Color="Color.Primary" Size="Size.Small" CheckMark="false" Rounded="true">
+                <MudToggleItem Value="@("todos")" Text="@($"Todos · {_datos.Viajes.Count}")" />
+                <MudToggleItem Value="@("normal")" Text="@($"Normal · {_datos.Viajes.Count(v => v.EsNormal == true)}")" />
+                <MudToggleItem Value="@("eventual")" Text="@($"Eventual · {_datos.Viajes.Count(v => v.EsNormal != true)}")" />
+                <MudToggleItem Value="@("revisar")" Text="@($"Para revisar · {Revisar.Count()}")" />
+                <MudToggleItem Value="@("encurso")" Text="@($"En curso · {_datos.Viajes.Count(v => v.EnCurso)}")" />
+            </MudToggleGroup>
+            <MudTextField T="string" @bind-Value="_buscar" Placeholder="Buscar carta de porte, isotanque, producto, semi o ruta" Immediate="true" Clearable="true"
+                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" Variant="Variant.Outlined"
+                          Margin="Margin.Dense" Style="max-width: 320px" />
+        </div>
+        <MudTable T="Viaje" Items="Filtrados" Hover="true" Elevation="0" Class="tabla clickable" RowsPerPage="50"
+                  OnRowClick="@(e => Editar(e.Item!))" RowClassFunc="@((v, _) => v.ErrorCalculo is not null ? "row-error" : _conAviso.Contains(v.Id) ? "row-warn" : "")">
+            <HeaderContent>
+                <MudTh>Salida YPF</MudTh><MudTh>Carta de porte</MudTh><MudTh>Isotanque</MudTh><MudTh>Producto</MudTh><MudTh>Semi</MudTh><MudTh>Ruta</MudTh><MudTh>Tipo</MudTh>
+                <MudTh Class="right">Días est.</MudTh><MudTh Class="right">Flete</MudTh><MudTh Class="right">Estadía</MudTh>
+                <MudTh Class="right">Total</MudTh><MudTh>Vigencia</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd>
+                    <span style="display: inline-flex; align-items: center; gap: 6px">
+                        @if (context.ErrorCalculo is not null) { <MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" Color="Color.Error" Size="Size.Small" /> }
+                        else if (_conAviso.Contains(context.Id)) { <MudIcon Icon="@Icons.Material.Outlined.WarningAmber" Color="Color.Warning" Size="Size.Small" /> }
+                        <span class="num">@context.FechaSalidaYPF.ToString("dd/MM/yyyy")</span>
+                    </span>
+                </MudTd>
+                <MudTd><span class="num" style="font-weight: 600">@context.CartaPorte</span></MudTd>
+                <MudTd>
+                    @if (!string.IsNullOrWhiteSpace(context.Isotanque)) { <span class="patente">@context.Isotanque</span> }
+                    else { <span class="muted">—</span> }
+                </MudTd>
+                <MudTd><span style="font-size: 13px">@(string.IsNullOrWhiteSpace(context.Denominacion) ? "—" : context.Denominacion)</span></MudTd>
+                <MudTd><span class="patente">@context.Semi?.Patente</span></MudTd>
+                <MudTd><span style="font-weight: 600; font-size: 13px">@context.Ruta</span></MudTd>
+                <MudTd>
+                    <TipoChip Normal="@(context.EsNormal == true)" />
+                    @if (context.EnCurso) { <span class="chip chip-skip" style="margin-left: 4px" title="El isotanque todavía no salió vacío de YPF: se liquida cuando salga, con la estadía completa">En curso</span> }
+                </MudTd>
+                <MudTd Class="right num muted">@(context.DiasEstadia > 0 ? context.DiasEstadia.ToString() : "—")</MudTd>
+                <MudTd Class="right num">
+                    @if (context.FleteKmCent > 0)
+                    {
+                        @Dinero.Fmt(context.FleteKmCent)<span class="por-km">POR KM · @context.Km km</span>
+                    }
+                    else
+                    {
+                        @Dinero.FmtOGuion(context.FleteCent)
+                    }
+                </MudTd>
+                <MudTd Class="right num">@Dinero.FmtOGuion(context.EstadiaCent + context.Estadia14Cent)</MudTd>
+                <MudTd Class="right num" Style="font-weight: 700">@Dinero.Fmt(context.TotalCalculadoCent)</MudTd>
+                <MudTd><span class="muted small">@context.Vigencia?.Nombre</span></MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                @if (_datos.Viajes.Count == 0)
+                {
+                    <div style="padding: 24px; text-align: center">
+                        <p style="margin: 0 0 12px">No hay viajes pendientes.</p>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="importar">Importar el Excel de viajes</MudButton>
+                    </div>
+                }
+                else { <span class="muted">Ningún viaje coincide con el filtro.</span> }
+            </NoRecordsContent>
+            <PagerContent><MudTablePager HideRowsPerPage="true" InfoFormat="{first_item}-{last_item} de {all_items}" /></PagerContent>
+        </MudTable>
+        <div class="card-foot">
+            <span>Mostrando @Filtrados.Count() de @_datos.Viajes.Count(v => v.Categoria == Categorias.Todas[_solapa]) viajes</span>
+            <span>Los importes se recalculan solos mientras el viaje esté pendiente.</span>
+        </div>
+    </section>
+}
+
+@code {
+    private DatosLiquidacion? _datos;
+    private DatosLiquidacion _liquidable = default!;
+    private List<(Viaje Viaje, string Mensaje)> _avisos = [];
+    private HashSet<int> _conAviso = [];
+    private string _filtro = "todos";
+    private int _solapa;
+    private string? _buscar;
+
+    private IEnumerable<Viaje> Revisar => _datos!.Viajes.Where(v => v.ErrorCalculo is not null || _conAviso.Contains(v.Id));
+
+    private IEnumerable<Viaje> Filtrados
+    {
+        get
+        {
+            var cat = Categorias.Todas[_solapa];
+            IEnumerable<Viaje> q = _filtro switch
+            {
+                "normal" => _datos!.Viajes.Where(v => v.EsNormal == true),
+                "eventual" => _datos!.Viajes.Where(v => v.EsNormal != true),
+                "revisar" => Revisar,
+                "encurso" => _datos!.Viajes.Where(v => v.EnCurso),
+                _ => _datos!.Viajes
+            };
+            q = q.Where(v => v.Categoria == cat);
+            if (!string.IsNullOrWhiteSpace(_buscar))
+                q = q.Where(v => v.CartaPorte.Contains(_buscar, StringComparison.OrdinalIgnoreCase)
+                              || (v.Semi?.Patente.Contains(_buscar, StringComparison.OrdinalIgnoreCase) ?? false)
+                              || v.Ruta.Contains(_buscar, StringComparison.OrdinalIgnoreCase)
+                              || (v.Chofer?.Contains(_buscar, StringComparison.OrdinalIgnoreCase) ?? false)
+                              || (v.Isotanque?.Contains(_buscar, StringComparison.OrdinalIgnoreCase) ?? false)
+                              || (v.Denominacion?.Contains(_buscar, StringComparison.OrdinalIgnoreCase) ?? false));
+            return q;
+        }
+    }
+
+    protected override async Task OnInitializedAsync() => await Cargar();
+
+    private async Task Cargar()
+    {
+        _datos = await Liquidaciones.VistaPreviaAsync(incluyeInterno: true, incluirEnCurso: true);
+        _cargas = await CargasPuerto.AcompletarAsync();
+        var listos = _datos.Viajes.Where(v => !v.EnCurso).ToList();
+        _liquidable = new DatosLiquidacion
+        {
+            // El Interno va una vez por liquidación: sin viajes para liquidar no se suma.
+            Viajes = listos, IncluyeInterno = listos.Count > 0,
+            InternoCent = _datos.InternoCent, InternoVigencia = _datos.InternoVigencia, PorcentajeIva = _datos.PorcentajeIva
+        };
+        _avisos = _datos.Viajes.SelectMany(v => Calculo.Advertencias(v).Select(m => (v, m))).ToList();
+        _conAviso = _avisos.Select(a => a.Viaje.Id).ToHashSet();
+    }
+
+    private List<CargaPuerto> _cargas = [];
+
+    private async Task ImportarCargasPuerto()
+    {
+        var ruta = Archivos.AbrirExcel("Excel de cargas de puerto de YPF");
+        if (ruta is null) return;
+        ResultadoCargasPuerto res;
+        try { res = await CargasPuerto.AnalizarAsync(ruta); }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); return; }
+        if (res.Filas.Count == 0) { Snackbar.Add("El archivo no tiene cargas.", Severity.Warning); return; }
+
+        var p = new DialogParameters<CargasPuertoDialog> { { x => x.Res, res } };
+        var dlg = await Dialogos.ShowAsync<CargasPuertoDialog>($"Cargas de puerto · {res.Archivo}", p,
+            new DialogOptions { MaxWidth = MaxWidth.Large, FullWidth = true });
+        var r = await dlg.Result;
+        if (r is { Canceled: false, Data: int n })
+        {
+            Snackbar.Add($"{n} cargas de puerto para completar.", Severity.Success);
+            _solapa = 1;
+            await Cargar();
+        }
+    }
+
+    private async Task BorrarCarga(CargaPuerto c)
+    {
+        var ok = await Dialogos.ShowMessageBox("Borrar carga de puerto", $"Se borra la carga del contenedor {c.Contenedor}.", yesText: "Borrar", cancelText: "Cancelar");
+        if (ok != true) return;
+        await CargasPuerto.EliminarAsync(c.Id);
+        await Cargar();
+    }
+
+    private async Task NuevoAbastecimiento(CargaPuerto? carga)
+    {
+        var parametros = new DialogParameters<AbastecimientoDialog> { { x => x.Carga, carga } };
+        var dlg = await Dialogos.ShowAsync<AbastecimientoDialog>(carga is null ? "Viaje de abastecimiento a Exologística" : $"Completar viaje · {carga.Contenedor}",
+            parametros, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        var r = await dlg.Result;
+        if (r is { Canceled: false })
+        {
+            Snackbar.Add("Viaje de abastecimiento cargado.", Severity.Success);
+            _solapa = 1;
+            await Cargar();
+        }
+    }
+
+    private async Task Editar(Viaje v)
+    {
+        var p = new DialogParameters<ViajeDialog> { { x => x.ViajeId, v.Id } };
+        var dlg = await Dialogos.ShowAsync<ViajeDialog>($"Carta de porte {v.CartaPorte}", p,
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        var r = await dlg.Result;
+        if (r is { Canceled: false })
+        {
+            Snackbar.Add(r.Data as string == "eliminado" ? "Viaje eliminado." : "Viaje guardado y recalculado.", Severity.Success);
+            await Cargar();
+        }
+    }
+}
