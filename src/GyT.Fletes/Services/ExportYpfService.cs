@@ -68,6 +68,64 @@ public class ExportYpfService
         wb.SaveAs(ruta);
     }
 
+    /// <summary>
+    /// Excel para un transportista (Carvet, etc.) con sus viajes de una liquidación, para que controle lo que se le va a
+    /// pagar. Precio y estadía van vacíos: los completa administración con el precio especial del transportista.
+    /// </summary>
+    public void ExportarTransportista(string transportista, Liquidacion liq, IReadOnlyList<Viaje> viajes, string ruta)
+    {
+        using var wb = new XLWorkbook();
+        wb.Style.Font.FontName = "Arial";
+        wb.Style.Font.FontSize = 10;
+        var ws = wb.Worksheets.Add("Viajes");
+
+        ws.Cell(1, 1).Value = $"G&T Logística S.A. — Viajes de {transportista} · liquidación Nº {liq.Numero} del {liq.FechaGeneracion:dd/MM/yyyy}";
+        ws.Cell(1, 1).Style.Font.SetBold().Font.SetFontSize(13);
+        ws.Cell(2, 1).Value = "Para controlar los viajes. Los importes los completa G&T.";
+        ws.Cell(2, 1).Style.Font.SetItalic();
+
+        string[] enc = ["Fecha pedido", "Fecha viaje", "Carta de porte", "Tractor", "Semi", "Chofer", "Origen", "Destino",
+            "Isotanque / contenedor", "Producto", "CILE Nº", "Días estadía", "Precio", "Estadía", "Total"];
+        Encabezado(ws, 4, enc);
+
+        var r = 5;
+        foreach (var v in viajes.OrderBy(v => v.FechaSalidaYPF).ThenBy(v => v.CartaPorte))
+        {
+            Fecha(ws.Cell(r, 1), v.FechaPedido);
+            Fecha(ws.Cell(r, 2), v.FechaSalidaYPF);
+            ws.Cell(r, 3).Value = v.CartaPorte;
+            ws.Cell(r, 4).Value = v.Tractor ?? "";
+            ws.Cell(r, 5).Value = v.Semi?.Patente ?? "";
+            ws.Cell(r, 6).Value = v.Chofer ?? "";
+            ws.Cell(r, 7).Value = v.Origen?.Nombre ?? "";
+            ws.Cell(r, 8).Value = v.Destino?.Nombre ?? "";
+            ws.Cell(r, 9).Value = v.Isotanque ?? "";
+            ws.Cell(r, 10).Value = v.Denominacion ?? "";
+            ws.Cell(r, 11).Value = v.CileNro ?? "";
+            ws.Cell(r, 12).Value = (double)v.DiasEstadia;
+            // Precio (13) y estadía (14) quedan vacíos a propósito; el total se arma solo cuando se completan.
+            ws.Cell(r, 15).FormulaA1 = $"IF(COUNT(M{r}:N{r})=0,\"\",SUM(M{r}:N{r}))";
+            ws.Range(r, 13, r, 14).Style.Fill.SetBackgroundColor(XLColor.FromHtml("#FFF8DC"));
+            if (r % 2 == 0) ws.Range(r, 1, r, 12).Style.Fill.SetBackgroundColor(Gris);
+            r++;
+        }
+        var ultima = r - 1;
+        ws.Cell(r, 1).Value = "Totales";
+        ws.Cell(r, 3).Value = $"{viajes.Count} viajes";
+        if (ultima >= 5)
+        {
+            ws.Cell(r, 12).FormulaA1 = $"SUM(L5:L{ultima})";
+            for (var c = 13; c <= 15; c++) ws.Cell(r, c).FormulaA1 = $"SUM({Col(c)}5:{Col(c)}{ultima})";
+            ws.Range(4, 1, ultima, enc.Length).SetAutoFilter();
+        }
+        ws.Range(r, 1, r, enc.Length).Style.Font.SetBold().Fill.SetBackgroundColor(Gris);
+        ws.Range(5, 13, r, 15).Style.NumberFormat.Format = FmtPesos;
+        ws.Columns(1, enc.Length).AdjustToContents();
+        ws.Column(13).Width = ws.Column(14).Width = ws.Column(15).Width = 16;
+        ws.SheetView.FreezeRows(4);
+        wb.SaveAs(ruta);
+    }
+
     private static void Fecha(IXLCell c, DateOnly? f)
     {
         if (f is not { } d) return;
@@ -112,7 +170,29 @@ public class ExportYpfService
             r += 2;
         }
 
-        ws.Cell(r, 1).Value = "Total viajes";
+        // Estadías reclamadas sobre viajes ya liquidados: una línea por reclamo, con el isotanque y la ruta.
+        if (d.Reclamos.Count > 0)
+        {
+            ws.Cell(r, 1).Value = "Estadías reclamadas";
+            ws.Range(r, 1, r, 7).Style.Font.SetBold().Font.SetFontColor(Rojo);
+            var desde = ++r;
+            foreach (var rc in d.Reclamos)
+            {
+                ws.Cell(r, 1).Value = $"{rc.Descripcion} · {rc.Dias} {(rc.Dias == 1 ? "día" : "días")} · carta {rc.Viaje?.CartaPorte}";
+                ws.Cell(r, 2).Value = 1d;
+                Pesos(ws.Cell(r, 4), rc.ImporteCent);
+                ws.Cell(r, 7).FormulaA1 = $"SUM(C{r}:F{r})";
+                r++;
+            }
+            ws.Cell(r, 1).Value = "Subtotal estadías reclamadas";
+            ws.Cell(r, 2).FormulaA1 = $"SUM(B{desde}:B{r - 1})";
+            for (var c = 3; c <= 7; c++) ws.Cell(r, c).FormulaA1 = $"SUM({Col(c)}{desde}:{Col(c)}{r - 1})";
+            ws.Range(r, 1, r, 7).Style.Font.SetBold().Fill.SetBackgroundColor(Gris);
+            subtotales.Add(r);
+            r += 2;
+        }
+
+        ws.Cell(r, 1).Value = d.Reclamos.Count > 0 ? "Total viajes y estadías reclamadas" : "Total viajes";
         if (subtotales.Count > 0)
         {
             ws.Cell(r, 2).FormulaA1 = string.Join("+", subtotales.Select(x => $"B{x}"));
@@ -146,8 +226,8 @@ public class ExportYpfService
         ws.Cell(1, 1).Value = "Detalle de viajes — " + titulo;
         ws.Cell(1, 1).Style.Font.SetBold().Font.SetFontSize(13);
 
-        string[] enc = ["Fecha pedido", "Fecha carga / devolución", "Hora", "Carta de porte", "Semi", "Tipo", "Movimiento", "Origen", "Destino",
-            "Km", "Días estadía", "Flete", "Flete x km", "Estadía", "Estadía 14 hs", "Total", "Vigencia", "Isotanque", "CILE Nº", "Tractor", "Solapa"];
+        string[] enc = ["Fecha pedido", "Fecha carga / devolución", "Hora", "Carta de porte", "Tractor", "Semi", "Tipo", "Movimiento", "Origen", "Destino",
+            "Km", "Días estadía", "Flete", "Flete x km", "Estadía", "Estadía 14 hs", "Total", "Vigencia", "Isotanque", "CILE Nº", "Solapa"];
         Encabezado(ws, 3, enc);
 
         var r = 4;
@@ -157,34 +237,56 @@ public class ExportYpfService
             ws.Cell(r, 2).Value = v.FechaSalidaYPF.ToDateTime(TimeOnly.MinValue);
             if (v.HoraSalida is { } h) ws.Cell(r, 3).Value = h.ToTimeSpan();
             ws.Cell(r, 4).Value = v.CartaPorte;
-            ws.Cell(r, 5).Value = v.Semi?.Patente ?? "";
-            ws.Cell(r, 6).Value = v.EsNormal == true ? "Normal" : "Eventual";
-            ws.Cell(r, 7).Value = v.TipoMovimiento ?? "";
-            ws.Cell(r, 8).Value = v.Origen?.Nombre ?? "";
-            ws.Cell(r, 9).Value = v.Destino?.Nombre ?? "";
-            if (v.FleteKmCent > 0 && v.Km is { } km) ws.Cell(r, 10).Value = (double)km;
-            ws.Cell(r, 11).Value = (double)v.DiasEstadia;
-            Pesos(ws.Cell(r, 12), v.FleteCent);
-            Pesos(ws.Cell(r, 13), v.FleteKmCent);
-            Pesos(ws.Cell(r, 14), v.EstadiaCent);
-            Pesos(ws.Cell(r, 15), v.Estadia14Cent);
-            ws.Cell(r, 16).FormulaA1 = $"SUM(L{r}:O{r})";
-            ws.Cell(r, 17).Value = v.Vigencia?.Nombre ?? "";
-            ws.Cell(r, 18).Value = v.Isotanque ?? "";
-            ws.Cell(r, 19).Value = v.CileNro ?? "";
-            ws.Cell(r, 20).Value = v.Tractor ?? "";   // el chofer es control interno: no va a YPF
+            ws.Cell(r, 5).Value = v.Tractor ?? "";   // el chofer es control interno: no va a YPF
+            ws.Cell(r, 6).Value = v.Semi?.Patente ?? "";
+            ws.Cell(r, 7).Value = v.EsNormal == true ? "Normal" : "Eventual";
+            ws.Cell(r, 8).Value = v.TipoMovimiento ?? "";
+            ws.Cell(r, 9).Value = v.Origen?.Nombre ?? "";
+            ws.Cell(r, 10).Value = v.Destino?.Nombre ?? "";
+            if (v.FleteKmCent > 0 && v.Km is { } km) ws.Cell(r, 11).Value = (double)km;
+            ws.Cell(r, 12).Value = (double)v.DiasEstadia;
+            Pesos(ws.Cell(r, 13), v.FleteCent);
+            Pesos(ws.Cell(r, 14), v.FleteKmCent);
+            Pesos(ws.Cell(r, 15), v.EstadiaCent);
+            Pesos(ws.Cell(r, 16), v.Estadia14Cent);
+            ws.Cell(r, 17).FormulaA1 = $"SUM(M{r}:P{r})";
+            ws.Cell(r, 18).Value = v.Vigencia?.Nombre ?? "";
+            ws.Cell(r, 19).Value = v.Isotanque ?? "";
+            ws.Cell(r, 20).Value = v.CileNro ?? "";
             ws.Cell(r, 21).Value = v.Categoria;
+            r++;
+        }
+        foreach (var rc in d.Reclamos)
+        {
+            var v = rc.Viaje;
+            if (v is not null)
+            {
+                ws.Cell(r, 1).Value = v.FechaPedido.ToDateTime(TimeOnly.MinValue);
+                ws.Cell(r, 2).Value = v.FechaSalidaYPF.ToDateTime(TimeOnly.MinValue);
+                ws.Cell(r, 4).Value = v.CartaPorte;
+                ws.Cell(r, 5).Value = v.Tractor ?? "";
+                ws.Cell(r, 9).Value = v.Origen?.Nombre ?? "";
+                ws.Cell(r, 10).Value = v.Destino?.Nombre ?? "";
+                ws.Cell(r, 19).Value = v.Isotanque ?? "";
+                ws.Cell(r, 20).Value = v.CileNro ?? "";
+            }
+            ws.Cell(r, 8).Value = "Estadía reclamada";
+            ws.Cell(r, 12).Value = (double)rc.Dias;
+            Pesos(ws.Cell(r, 15), rc.ImporteCent);
+            ws.Cell(r, 17).FormulaA1 = $"SUM(M{r}:P{r})";
+            ws.Cell(r, 18).Value = rc.Viaje?.Liquidacion is { } lq ? $"Liquidado en Nº {lq.Numero}" : "";
+            ws.Cell(r, 21).Value = "Estadías reclamadas";
             r++;
         }
         var ultima = r - 1;
         ws.Cell(r, 1).Value = "Totales";
-        ws.Cell(r, 4).FormulaA1 = $"COUNTA(D4:D{ultima})&\" viajes\"";
-        for (var c = 12; c <= 16; c++) ws.Cell(r, c).FormulaA1 = $"SUM({Col(c)}4:{Col(c)}{ultima})";
+        ws.Cell(r, 4).Value = $"{d.Viajes.Count} viajes" + (d.Reclamos.Count > 0 ? $" + {d.Reclamos.Count} reclamos" : "");
+        for (var c = 13; c <= 17; c++) ws.Cell(r, c).FormulaA1 = $"SUM({Col(c)}4:{Col(c)}{ultima})";
         ws.Range(r, 1, r, 21).Style.Font.SetBold().Fill.SetBackgroundColor(Gris);
 
         ws.Range(4, 1, r, 2).Style.NumberFormat.Format = "dd/mm/yyyy";
         ws.Range(4, 3, r, 3).Style.NumberFormat.Format = "hh:mm";
-        ws.Range(4, 12, r, 16).Style.NumberFormat.Format = FmtPesos;
+        ws.Range(4, 13, r, 17).Style.NumberFormat.Format = FmtPesos;
         if (ultima >= 4) ws.Range(3, 1, ultima, 21).SetAutoFilter();
         ws.Columns().AdjustToContents();
         ws.SheetView.FreezeRows(3);

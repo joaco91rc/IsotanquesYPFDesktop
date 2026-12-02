@@ -1,0 +1,14 @@
+@* Patente del semi con la marca "YPF" si es araña de YPF (las arañas no cobran estadía por días). *@
+<span style="display: inline-flex; align-items: center; gap: 5px">
+    <span class="num" style="font-weight: 700; font-size: 12.5px">@Semi.Patente</span>
+    @if (Semi.EsArana)
+    {
+        <MudTooltip Text="Araña de YPF">
+            <span class="chip chip-ok" style="padding: 0 6px; font-size: 10.5px">YPF</span>
+        </MudTooltip>
+    }
+</span>
+
+@code {
+    [Parameter, EditorRequired] public SemiCorto Semi { get; set; } = default!;
+}

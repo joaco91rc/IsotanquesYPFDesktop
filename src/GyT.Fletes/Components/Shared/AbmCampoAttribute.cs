@@ -20,6 +20,11 @@ public sealed class AbmCampoAttribute(string etiqueta) : Attribute
 
     /// <summary>Campo que identifica el registro al importar desde Excel (si existe, se actualiza).</summary>
     public bool Clave { get; set; }
+    /// <summary>
+    /// La clave puede venir vacía: la fila vacía actualiza el único registro sin clave
+    /// (el destino por defecto, que no tiene lugar).
+    /// </summary>
+    public bool ClaveOpcional { get; set; }
     /// <summary>Se compara y guarda como patente (oaa751 = OAA 751).</summary>
     public bool EsPatente { get; set; }
     /// <summary>Otros nombres de columna aceptados al importar, separados por coma.</summary>

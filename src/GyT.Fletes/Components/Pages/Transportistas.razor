@@ -2,5 +2,5 @@
 @inject MaestrosService Maestros
 
 <AbmGenerico TItem="Transportista" Titulo="Transportistas" Singular="transportista"
-             Subtitulo="Empresas que le hacen viajes a G&T (Carvet, etc.). Aparecen en el desplegable de choferes, tractores y semis, después de Propio."
+             Subtitulo="Empresas que le hacen viajes a G&T (Carvet, etc.). Aparecen en el desplegable de tractores, semis y choferes, después de Propio."
              Cargar="@(() => Maestros.TransportistasAsync())" Guardar="Maestros.GuardarTransportistaAsync" />

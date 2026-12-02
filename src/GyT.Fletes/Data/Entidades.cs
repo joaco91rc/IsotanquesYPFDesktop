@@ -117,6 +117,8 @@ public static class FuentesAbm
     public const string Transportistas = "transportistas";
     /// <summary>Araña YPF + Propio + transportistas activos.</summary>
     public const string TiposSemi = "tipos-semi";
+    /// <summary>Lugares activos.</summary>
+    public const string Lugares = "lugares";
 }
 
 /// <summary>Empresa de transporte que le hace viajes a G&T (Carvet, etc.). Se asocia a choferes, tractores y semis.</summary>
@@ -250,6 +252,32 @@ public class Liquidacion
     public string? Observacion { get; set; }
 }
 
+/// <summary>
+/// Reclamo de estadía sobre un viaje ya liquidado: días de estadía que no se cobraron (o se cobraron de menos) y se le
+/// reclaman a YPF. Entra en la próxima liquidación como "Estadía reclamada" con el isotanque y la ruta del viaje.
+/// </summary>
+public class ReclamoEstadia
+{
+    public int Id { get; set; }
+    /// <summary>Viaje liquidado sobre el que se reclama.</summary>
+    public int ViajeId { get; set; }
+    public int Dias { get; set; }
+    /// <summary>Valor de un día de estadía (se propone el de la tarifa del viaje; se puede cambiar).</summary>
+    public long ValorDiaCent { get; set; }
+    public long ImporteCent { get; set; }
+    /// <summary>Concepto de la tarifa del que salió el valor (Estadía CILE o Estadía devolución).</summary>
+    public string? Concepto { get; set; }
+    public string? Motivo { get; set; }
+    /// <summary>Liquidación en la que se cobra (null = entra en la próxima).</summary>
+    public int? LiquidacionId { get; set; }
+    public DateTime FechaAlta { get; set; } = DateTime.Now;
+
+    public Viaje? Viaje { get; set; }
+    public Liquidacion? Liquidacion { get; set; }
+
+    public string Descripcion => $"Estadía reclamada · isotanque {Viaje?.Isotanque ?? "—"} · {Viaje?.Origen?.Nombre} → {Viaje?.Destino?.Nombre}";
+}
+
 public class Viaje
 {
     public int Id { get; set; }
@@ -304,15 +332,49 @@ public class Viaje
     public Lugar? Destino { get; set; }
     public TarifaVigencia? Vigencia { get; set; }
     public Liquidacion? Liquidacion { get; set; }
+    /// <summary>
+    /// Tramos operativos internos. Vacío = el viaje se hizo de punta a punta.
+    /// Dos filas = el viaje comercial se liquidó completo a YPF, pero internamente lo hicieron dos choferes.
+    /// </summary>
+    public List<ViajeTramo> Tramos { get; set; } = [];
 
     /// <summary>Total en memoria (sirve antes de guardar, cuando la columna calculada todavía no se refrescó).</summary>
     public long TotalCalculadoCent => FleteCent + FleteKmCent + EstadiaCent + Estadia14Cent;
     public bool Pendiente => LiquidacionId is null;
+    public bool Dividido => Tramos.Count == 2;
     public string Ruta => $"{Origen?.Nombre} → {Destino?.Nombre}";
     public string Descripcion => $"{Origen?.Nombre} {Destino?.Nombre} - {(EsNormal == true ? "Normal" : "Eventual")}";
     /// <summary>Sale de un puerto hacia Exologística: se muestra y se liquida en la solapa de abastecimiento.</summary>
     public bool EsAbastecimiento => Origen?.EsPuerto == true;
     public string Categoria => EsAbastecimiento ? Categorias.Abastecimiento : Categorias.Ypf;
+}
+
+
+/// <summary>
+/// Tramo operativo de un viaje YPF dividido. No participa de la liquidación a YPF:
+/// sirve para dejar asentado qué chofer/equipo hizo cada parte del recorrido.
+/// </summary>
+public class ViajeTramo
+{
+    public int Id { get; set; }
+    public int ViajeId { get; set; }
+    public int Orden { get; set; }
+
+    public int OrigenId { get; set; }
+    public int DestinoId { get; set; }
+
+    public string? Tractor { get; set; }
+    public int SemiId { get; set; }
+    public int? ChoferId { get; set; }
+    public string? Chofer { get; set; }
+    public int? Km { get; set; }
+
+    public Viaje? Viaje { get; set; }
+    public Lugar? Origen { get; set; }
+    public Lugar? Destino { get; set; }
+    public Semi? Semi { get; set; }
+
+    public string Ruta => $"{Origen?.Nombre} → {Destino?.Nombre}";
 }
 
 public class Usuario
@@ -348,6 +410,55 @@ public static class EstadosIsotanque
 
     public static readonly string[] Orden =
         [ARetirar, LlenoPlaya, EnPlanta, VacioPlaya, DevolucionSolicitada, DevolucionProgramada, Devuelto];
+}
+
+/// <summary>
+/// A quién se le entrega el isotanque: los datos del bloque "Señor/es" de la carta de porte (Carmocal S.A. en CARMOCAL VARELA).
+/// Va asociado al lugar de entrega (la planta en el retiro, el lugar de devolución en la devolución).
+/// El que está "por defecto" se usa en los lugares que no tienen datos propios.
+/// </summary>
+public class DestinoIsotanque
+{
+    public int Id { get; set; }
+
+    // Al importar, un destino se reconoce por su lugar (hay uno por lugar); el que no tiene lugar es el por defecto.
+    [AbmCampo("Lugar de entrega", Orden = 1, Fuente = FuentesAbm.Lugares, Alias = "LUGAR,DESTINO", Clave = true, ClaveOpcional = true,
+        Ayuda = "Cuando el isotanque se entrega acá, la carta lleva estos datos. Vacío = el destinatario por defecto")]
+    public string? Lugar { get; set; }
+
+    [AbmCampo("Señor/es", Orden = 2, Requerido = true, Alias = "SENORES,SEÑORES",
+        Ayuda = "Como va en el remito: CARMOCAL VARELA")]
+    public string Senores { get; set; } = "";
+
+    [AbmCampo("Nombre", Orden = 3, Alias = "RAZON SOCIAL", Ayuda = "Razón social: Carmocal S.A.")]
+    public string? Nombre { get; set; }
+
+    [AbmCampo("C.U.I.T.", Orden = 4, Mono = true, Alias = "CUIT")]
+    public string? Cuit { get; set; }
+
+    [AbmCampo("Domicilio", Orden = 5)]
+    public string? Domicilio { get; set; }
+
+    [AbmCampo("Localidad", Orden = 6)]
+    public string? Localidad { get; set; }
+
+    [AbmCampo("C.P.", Orden = 7, Alias = "CP,CODIGO POSTAL")]
+    public string? CodigoPostal { get; set; }
+
+    [AbmCampo("Provincia", Orden = 8)]
+    public string? Provincia { get; set; } = "Buenos Aires";
+
+    [AbmCampo("Teléfono", Orden = 9, Alias = "TELEFONO")]
+    public string? Telefono { get; set; }
+
+    [AbmCampo("Cond. I.V.A.", Orden = 10, Opciones = "Responsable Inscripto,Monotributo,Exento,Consumidor Final", Alias = "IVA,CONDICION IVA")]
+    public string? CondicionIva { get; set; }
+
+    [AbmCampo("Por defecto", Orden = 11, Ayuda = "Solo el destino SIN lugar: se usa en los lugares que no tienen destinatario propio (YPF S.A.). En los que tienen lugar se ignora")]
+    public bool PorDefecto { get; set; }
+
+    [AbmCampo("Activo", Orden = 12)]
+    public bool Activo { get; set; } = true;
 }
 
 public class Aditivo
@@ -407,6 +518,19 @@ public class IsotanqueCiclo
     public DateOnly? FechaDevuelto { get; set; }
     /// <summary>Número del reporte del lavadero del isotanque. Se informa a YPF en el reporte de devoluciones.</summary>
     public string? ReporteLavadero { get; set; }
+    /// <summary>
+    /// Semi con el que el isotanque salió vacío de YPF (si no se indicó, el del retiro). Define la estadía de la devolución,
+    /// que corre de la salida a la devolución: si salió en una araña de YPF no cobra, aunque se devuelva en un semi de G&amp;T;
+    /// si salió en un semi de G&amp;T cobra, aunque se devuelva en una araña de YPF.
+    /// </summary>
+    public int? SemiSalidaId { get; set; }
+    /// <summary>
+    /// YPF lo rechazó lleno (por ejemplo, porque perdía): la devolución se hace LLENO, al lavadero, y cobra flete y estadía
+    /// como cualquier devolución. Cuando vuelve la carta se abre el reingreso (un ciclo nuevo que retira lleno desde el lavadero).
+    /// </summary>
+    public bool DevolucionLleno { get; set; }
+    /// <summary>Reingreso: este ciclo retira lleno desde el lavadero un isotanque que YPF había rechazado (el ciclo de origen).</summary>
+    public int? CicloOrigenId { get; set; }
 
     // Impresión de las cartas (última vez y cantidad de veces que se mandó a imprimir)
     public DateTime? ImpresaRetiro { get; set; }
@@ -420,6 +544,7 @@ public class IsotanqueCiclo
     public Aditivo? Aditivo { get; set; }
     public Lugar? Planta { get; set; }
     public Lugar? LugarDevolucion { get; set; }
+    public Semi? SemiSalida { get; set; }
 
     /// <summary>Fecha del último movimiento: sirve para saber cuántos días lleva en el estado actual.</summary>
     public DateOnly FechaEstadoActual => Estado switch
@@ -438,6 +563,47 @@ public class IsotanqueCiclo
 /// Carga de puerto a Exologística informada por YPF en Excel (FORMATO_YPF). No lleva carta de porte:
 /// cuando se hace el viaje se completan semi, tractor y chofer y pasa a ser un viaje de abastecimiento.
 /// </summary>
+/// <summary>Tipos de carta de porte suelta (fuera del ciclo del pedido semanal).</summary>
+public static class TiposCartaSuelta
+{
+    /// <summary>Viaje puntual: un isotanque con pérdida que va al lavadero y vuelve, un traslado entre lugares, etc.</summary>
+    public const string Extraordinario = "Extraordinario";
+    /// <summary>Carga de puerto que hace G&amp;T (las de Carvet no llevan carta).</summary>
+    public const string Abastecimiento = "Carga de puerto";
+}
+
+/// <summary>
+/// Carta de porte que no sale del ciclo de un isotanque del pedido semanal: viajes extraordinarios y cargas de puerto que
+/// hace G&amp;T. Usa el mismo talonario y la misma impresión. Cuando vuelve la carta se completa el viaje (tractor, semi y
+/// chofer) y queda como cualquier viaje: se calcula y se liquida a YPF.
+/// </summary>
+public class CartaSuelta
+{
+    public int Id { get; set; }
+    public string Numero { get; set; } = "";
+    public string Tipo { get; set; } = TiposCartaSuelta.Extraordinario;
+    public DateOnly Fecha { get; set; }
+    public int OrigenId { get; set; }
+    public int DestinoId { get; set; }
+    public string Isotanque { get; set; } = "";
+    public string? Producto { get; set; }
+    /// <summary>Viaja lleno (se imprime LLENO) o vacío.</summary>
+    public bool Lleno { get; set; } = true;
+    public string? Codigo { get; set; }
+    public string? Interno { get; set; }
+    /// <summary>Por qué se hace (por ejemplo "Pérdida: va al lavadero"). Pasa a las observaciones del viaje.</summary>
+    public string? Motivo { get; set; }
+    public int? CargaPuertoId { get; set; }
+    /// <summary>Viaje que se generó al volver la carta (null = falta completarlo).</summary>
+    public int? ViajeId { get; set; }
+    public DateTime? Impresa { get; set; }
+    public int Impresiones { get; set; }
+    public DateTime FechaAlta { get; set; } = DateTime.Now;
+
+    public Lugar? Origen { get; set; }
+    public Lugar? Destino { get; set; }
+}
+
 public class CargaPuerto
 {
     public int Id { get; set; }

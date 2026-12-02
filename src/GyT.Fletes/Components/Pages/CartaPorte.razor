@@ -1,5 +1,6 @@
 @page "/carta/{CicloId:int}/{Tipo}"
 @page "/cartas/imprimir"
+@page "/carta/suelta/{SueltaId:int}"
 @inject CartaPorteService Cartas
 @inject ColaImpresionCartas Cola
 @inject AppSettings Settings
@@ -49,7 +50,7 @@
             }
             <div class="carta-preview-marco">
                 <div class="carta-preview">
-                    <CartaPorteHoja D="Actual" Guia="true" />
+                    <CartaPorteHoja D="Actual" Guia="true" Resaltar="_seccion" />
                 </div>
             </div>
         </section>
@@ -58,23 +59,43 @@
             <div class="card pad stack" style="gap: 12px">
                 <h2 style="margin: 0; font-size: 16px; font-weight: 800">Calibrar la impresión</h2>
                 <p class="muted small" style="margin: 0">
-                    La primera vez: imprimí una prueba en hoja común, ponela sobre un remito a contraluz y mové los datos hasta que caigan en su lugar.
-                    Queda guardado para las próximas.
+                    Imprimí una prueba en hoja común y ponela sobre un remito a contraluz. Primero acomodá <strong>toda la hoja</strong>
+                    tomando la fecha como referencia; después corregí cada sección que haya quedado corrida. Queda guardado para las próximas.
                 </p>
+                <div class="calib-secciones" role="radiogroup" aria-label="Qué mover">
+                    @foreach (var (sec, nombre, desc) in Secciones)
+                    {
+                        var s = sec;
+                        var (x, y) = Settings.CartaPorte.Propio(s);
+                        <button type="button" role="radio" aria-checked="@(_seccion == s ? "true" : "false")"
+                                class="calib-sec @(_seccion == s ? "on" : "") @(x != 0 || y != 0 ? "ajustada" : "")" @onclick="@(() => _seccion = s)">
+                            <span><span class="calib-sec-nombre">@nombre</span><span class="calib-sec-desc">@desc</span></span>
+                            <span class="calib-sec-valor">@Valor(x) · @Valor(y)</span>
+                        </button>
+                    }
+                </div>
                 <div style="display: grid; grid-template-columns: repeat(3, 44px); gap: 6px; justify-content: center">
                     <span></span>
-                    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowUp" Variant="Variant.Outlined" aria-label="Subir" OnClick="@(() => Mover(0, -0.5))" />
+                    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowUp" Variant="Variant.Outlined" aria-label="Subir" OnClick="@(() => Mover(0, -_paso))" />
                     <span></span>
-                    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowLeft" Variant="Variant.Outlined" aria-label="Izquierda" OnClick="@(() => Mover(-0.5, 0))" />
-                    <MudIconButton Icon="@Icons.Material.Outlined.CenterFocusStrong" Variant="Variant.Outlined" aria-label="Volver al centro" OnClick="@(() => Mover(null, null))" />
-                    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowRight" Variant="Variant.Outlined" aria-label="Derecha" OnClick="@(() => Mover(0.5, 0))" />
+                    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowLeft" Variant="Variant.Outlined" aria-label="Izquierda" OnClick="@(() => Mover(-_paso, 0))" />
+                    <MudIconButton Icon="@Icons.Material.Outlined.CenterFocusStrong" Variant="Variant.Outlined" aria-label="Volver a cero" title="Volver a cero esta sección" OnClick="Reiniciar" />
+                    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowRight" Variant="Variant.Outlined" aria-label="Derecha" OnClick="@(() => Mover(_paso, 0))" />
                     <span></span>
-                    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowDown" Variant="Variant.Outlined" aria-label="Bajar" OnClick="@(() => Mover(0, 0.5))" />
+                    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowDown" Variant="Variant.Outlined" aria-label="Bajar" OnClick="@(() => Mover(0, _paso))" />
                     <span></span>
                 </div>
-                <div class="line"><span>Horizontal</span><span class="num">@Settings.CartaPorte.CorrimientoXmm.ToString("0.0") mm</span></div>
-                <div class="line"><span>Vertical</span><span class="num">@Settings.CartaPorte.CorrimientoYmm.ToString("0.0") mm</span></div>
-                <p class="muted small" style="margin: 0">Cada clic mueve medio milímetro. En el diálogo de impresión elegí tamaño A4, escala 100 % y sin márgenes.</p>
+                <div style="display: flex; justify-content: center">
+                    <MudToggleGroup T="double" @bind-Value="_paso" Color="Color.Primary" Size="Size.Small" CheckMark="false" Rounded="true">
+                        <MudToggleItem Value="0.5" Text="0,5 mm" />
+                        <MudToggleItem Value="1.0" Text="1 mm" />
+                        <MudToggleItem Value="2.0" Text="2 mm" />
+                    </MudToggleGroup>
+                </div>
+                <p class="muted small" style="margin: 0">
+                    Horizontal · vertical, en mm (positivo = derecha / abajo). Cada sección se suma a lo que corre toda la hoja.
+                    En el diálogo de impresión elegí tamaño A4, escala 100 % y sin márgenes.
+                </p>
             </div>
             @if (_cartas.Count > 1)
             {
@@ -111,6 +132,7 @@ else if (_error is null)
 @code {
     [Parameter] public int CicloId { get; set; }
     [Parameter] public string? Tipo { get; set; }
+    [Parameter] public int SueltaId { get; set; }
 
     private List<DatosCarta> _cartas = [];
     private List<CartaRef> _refs = [];
@@ -139,8 +161,8 @@ else if (_error is null)
     protected override async Task OnParametersSetAsync()
     {
         _error = null;
-        _refs = CicloId > 0
-            ? new List<CartaRef> { new(CicloId, !string.Equals(Tipo, "devolucion", StringComparison.OrdinalIgnoreCase)) }
+        _refs = SueltaId > 0 ? [CartaRef.Suelta(SueltaId)]
+            : CicloId > 0 ? [new(CicloId, !string.Equals(Tipo, "devolucion", StringComparison.OrdinalIgnoreCase))]
             : Cola.Cartas.ToList();
         try
         {
@@ -153,11 +175,29 @@ else if (_error is null)
         catch (Exception ex) { _error = Errores.Mensaje(ex); }
     }
 
-    private void Mover(double? dx, double? dy)
+    private SeccionCarta _seccion = SeccionCarta.Hoja;
+    private double _paso = 0.5;
+
+    private static readonly (SeccionCarta Seccion, string Nombre, string Descripcion)[] Secciones =
+    [
+        (SeccionCarta.Hoja, "Toda la hoja", "Mueve todo junto (lo que corre la impresora)"),
+        (SeccionCarta.Fecha, "Fecha", "Día, mes y año junto al Nº de remito"),
+        (SeccionCarta.Datos, "Datos", "Señor/es, domicilio, CUIT, IVA y lugar de carga"),
+        (SeccionCarta.Cuerpo, "Cuerpo", "Artículo, isotanque, CILE y cantidad"),
+        (SeccionCarta.Pie, "Pie", "Transportista, lugar de entrega y tipo de viaje")
+    ];
+
+    private static string Valor(double v) => (v > 0 ? "+" : "") + v.ToString("0.0", CultureInfo.GetCultureInfo("es-AR"));
+
+    private void Mover(double dx, double dy)
     {
-        var c = Settings.CartaPorte;
-        if (dx is null) { c.CorrimientoXmm = 0; c.CorrimientoYmm = 0; }
-        else { c.CorrimientoXmm = Math.Round(c.CorrimientoXmm + dx.Value, 1); c.CorrimientoYmm = Math.Round(c.CorrimientoYmm + dy!.Value, 1); }
+        Settings.CartaPorte.Mover(_seccion, dx, dy);
+        Settings.Save();
+    }
+
+    private void Reiniciar()
+    {
+        Settings.CartaPorte.Reiniciar(_seccion);
         Settings.Save();
     }
 

@@ -1,13 +1,14 @@
 using GyT.Fletes.Services;
 using Microsoft.Data.Sqlite;
 using System.IO;
+using System.Text.RegularExpressions;
 
 namespace GyT.Fletes.Data;
 
 public static class DbInitializer
 {
     /// <summary>Versión de esquema que espera esta versión de la app (PRAGMA user_version).</summary>
-    private const int VersionEsquema = 13;
+    private const int VersionEsquema = 22;
 
     /// <summary>
     /// Primer arranque: copia la base inicial (tarifas, semis, usuario) a la carpeta de datos.
@@ -225,9 +226,206 @@ public static class DbInitializer
                 )
                 """);
 
+        // v14: destinatarios de la carta de porte por lugar de entrega (antes era un único dato en Configuración).
+        if (version < 14)
+            Ejecutar(cn, tx, EsquemaDestinos);
+
+        // v15: una versión de prueba tenía "Fabrica" por isotanque: sus datos pasan a DestinoIsotanque y la tabla se borra.
+        if (version < 15)
+        {
+            Ejecutar(cn, tx, EsquemaDestinos);
+            if (Escalar<long>(cn, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Fabrica'", tx) > 0)
+            {
+                Ejecutar(cn, tx, """
+                    INSERT INTO DestinoIsotanque (Senores, Nombre, Cuit, Domicilio, Localidad, CodigoPostal, Provincia, Telefono, CondicionIva, PorDefecto, Activo)
+                    SELECT Senores, Nombre, Cuit, Domicilio, Localidad, CodigoPostal, Provincia, Telefono, CondicionIva, PorDefecto, Activo
+                    FROM Fabrica WHERE NOT EXISTS (SELECT 1 FROM DestinoIsotanque)
+                    """);
+                if (Escalar<long>(cn, "SELECT COUNT(*) FROM pragma_table_info('IsotanqueCiclo') WHERE name = 'FabricaId'", tx) > 0)
+                    Ejecutar(cn, tx, "UPDATE IsotanqueCiclo SET FabricaId = NULL");
+                Ejecutar(cn, tx, "DROP TABLE Fabrica");
+            }
+        }
+
+        // v16: el isotanque esperó vacío en una araña de YPF (la devolución con semi de G&T no suma estadía).
+        if (version < 16 && Escalar<long>(cn, "SELECT COUNT(*) FROM pragma_table_info('IsotanqueCiclo') WHERE name = 'EsperoEnArana'", tx) == 0)
+            Ejecutar(cn, tx, "ALTER TABLE IsotanqueCiclo ADD COLUMN EsperoEnArana INTEGER NULL");
+
+        // v17: un viaje comercial de abastecimiento puede dividirse en dos tramos internos
+        // (por ejemplo TECPLATA → G&T y G&T → EXOLOGISTICA) sin duplicar lo que se liquida a YPF.
+        if (version < 17)
+        {
+            Ejecutar(cn, tx, """
+                CREATE TABLE IF NOT EXISTS ViajeTramo (
+                    Id         INTEGER PRIMARY KEY,
+                    ViajeId    INTEGER NOT NULL REFERENCES Viaje(Id) ON DELETE CASCADE,
+                    Orden      INTEGER NOT NULL CHECK (Orden IN (1,2)),
+                    OrigenId   INTEGER NOT NULL REFERENCES Lugar(Id),
+                    DestinoId  INTEGER NOT NULL REFERENCES Lugar(Id),
+                    Tractor    TEXT NULL,
+                    SemiId     INTEGER NOT NULL REFERENCES Semi(Id),
+                    ChoferId   INTEGER NULL REFERENCES Chofer(Id),
+                    Chofer     TEXT NULL,
+                    Km         INTEGER NULL CHECK (Km IS NULL OR Km > 0),
+                    UNIQUE (ViajeId, Orden)
+                )
+                """);
+            Ejecutar(cn, tx, "CREATE INDEX IF NOT EXISTS IX_ViajeTramo_Chofer ON ViajeTramo(ChoferId)");
+            Ejecutar(cn, tx, "CREATE INDEX IF NOT EXISTS IX_ViajeTramo_Semi ON ViajeTramo(SemiId)");
+        }
+
+        // v18: la versión de prueba con "Fabrica" dejó la columna IsotanqueCiclo.FabricaId apuntando a una tabla que la v15 borró.
+        // Con las claves foráneas activas, SQLite no deja insertar ni modificar esas filas ("no such table: main.Fabrica"):
+        // se rehace la tabla sin esa columna.
+        if (version < 18)
+            SacarReferenciasAFabrica(cn, tx);
+
+        // v19: semi con el que el isotanque salió vacío de YPF (define la estadía de la devolución). Reemplaza al tilde
+        // "esperó vacío en araña de YPF" (la columna EsperoEnArana queda en la base, sin uso).
+        if (version < 19 && Escalar<long>(cn, "SELECT COUNT(*) FROM pragma_table_info('IsotanqueCiclo') WHERE name = 'SemiSalidaId'", tx) == 0)
+            Ejecutar(cn, tx, "ALTER TABLE IsotanqueCiclo ADD COLUMN SemiSalidaId INTEGER NULL REFERENCES Semi(Id)");
+
+        // v20: devolución LLENO al lavadero (YPF rechazó el isotanque) y reingreso desde el lavadero (ciclo de origen).
+        if (version < 20)
+        {
+            if (Escalar<long>(cn, "SELECT COUNT(*) FROM pragma_table_info('IsotanqueCiclo') WHERE name = 'DevolucionLleno'", tx) == 0)
+                Ejecutar(cn, tx, "ALTER TABLE IsotanqueCiclo ADD COLUMN DevolucionLleno INTEGER NOT NULL DEFAULT 0");
+            if (Escalar<long>(cn, "SELECT COUNT(*) FROM pragma_table_info('IsotanqueCiclo') WHERE name = 'CicloOrigenId'", tx) == 0)
+                Ejecutar(cn, tx, "ALTER TABLE IsotanqueCiclo ADD COLUMN CicloOrigenId INTEGER NULL REFERENCES IsotanqueCiclo(Id)");
+        }
+
+        // v21: cartas de porte sueltas (viajes extraordinarios y cargas de puerto que hace G&T).
+        if (version < 21)
+        {
+            Ejecutar(cn, tx, """
+                CREATE TABLE IF NOT EXISTS CartaSuelta (
+                    Id            INTEGER PRIMARY KEY,
+                    Numero        TEXT NOT NULL UNIQUE,
+                    Tipo          TEXT NOT NULL,
+                    Fecha         TEXT NOT NULL,
+                    OrigenId      INTEGER NOT NULL REFERENCES Lugar(Id),
+                    DestinoId     INTEGER NOT NULL REFERENCES Lugar(Id),
+                    Isotanque     TEXT NOT NULL,
+                    Producto      TEXT NULL,
+                    Lleno         INTEGER NOT NULL DEFAULT 1,
+                    Codigo        TEXT NULL,
+                    Interno       TEXT NULL,
+                    Motivo        TEXT NULL,
+                    CargaPuertoId INTEGER NULL REFERENCES CargaPuerto(Id) ON DELETE SET NULL,
+                    ViajeId       INTEGER NULL REFERENCES Viaje(Id) ON DELETE SET NULL,
+                    Impresa       TEXT NULL,
+                    Impresiones   INTEGER NOT NULL DEFAULT 0,
+                    FechaAlta     TEXT NOT NULL
+                )
+                """);
+            Ejecutar(cn, tx, "CREATE INDEX IF NOT EXISTS IX_CartaSuelta_Viaje ON CartaSuelta(ViajeId)");
+            Ejecutar(cn, tx, "CREATE INDEX IF NOT EXISTS IX_CartaSuelta_Carga ON CartaSuelta(CargaPuertoId)");
+        }
+
+        // v22: reclamos de estadía sobre viajes ya liquidados (entran en la próxima liquidación).
+        if (version < 22)
+        {
+            Ejecutar(cn, tx, """
+                CREATE TABLE IF NOT EXISTS ReclamoEstadia (
+                    Id            INTEGER PRIMARY KEY,
+                    ViajeId       INTEGER NOT NULL REFERENCES Viaje(Id),
+                    Dias          INTEGER NOT NULL CHECK (Dias > 0),
+                    ValorDiaCent  INTEGER NOT NULL,
+                    ImporteCent   INTEGER NOT NULL,
+                    Concepto      TEXT NULL,
+                    Motivo        TEXT NULL,
+                    LiquidacionId INTEGER NULL REFERENCES Liquidacion(Id),
+                    FechaAlta     TEXT NOT NULL
+                )
+                """);
+            Ejecutar(cn, tx, "CREATE INDEX IF NOT EXISTS IX_ReclamoEstadia_Viaje ON ReclamoEstadia(ViajeId)");
+            Ejecutar(cn, tx, "CREATE INDEX IF NOT EXISTS IX_ReclamoEstadia_Liquidacion ON ReclamoEstadia(LiquidacionId)");
+        }
+
         Ejecutar(cn, tx, $"PRAGMA user_version = {VersionEsquema}");
         tx.Commit();
     }
+
+    /// <summary>
+    /// Rehace cada tabla que tenga una clave foránea a "Fabrica" (que ya no existe), sin esas columnas.
+    /// Es el procedimiento de SQLite para sacar una columna con FK: tabla nueva, copiar datos, borrar la vieja,
+    /// renombrar y volver a crear índices y triggers. Las claves foráneas están apagadas mientras dura la migración.
+    /// </summary>
+    private static void SacarReferenciasAFabrica(SqliteConnection cn, SqliteTransaction tx)
+    {
+        if (Escalar<long>(cn, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Fabrica'", tx) > 0) return;
+
+        var tablas = Lista(cn, tx, "SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%REFERENCES%Fabrica%'");
+        foreach (var tabla in tablas)
+        {
+            var columnasFk = Lista(cn, tx, $"SELECT \"from\" FROM pragma_foreign_key_list('{tabla}') WHERE \"table\" = 'Fabrica' COLLATE NOCASE");
+            if (columnasFk.Count == 0) continue;
+
+            var sql = Escalar<string>(cn, $"SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '{tabla}'", tx);
+            const string id = @"[""`\[]?";
+            const string fin = @"[""`\]]?";
+            foreach (var col in columnasFk)
+            {
+                var c = Regex.Escape(col);
+                // FOREIGN KEY (FabricaId) REFERENCES Fabrica(Id) ... a nivel tabla
+                sql = Regex.Replace(sql, $@",\s*FOREIGN\s+KEY\s*\(\s*{id}{c}{fin}\s*\)\s*REFERENCES\s+{id}Fabrica{fin}\s*(\([^)]*\))?[^,)]*", "", RegexOptions.IgnoreCase);
+                // , FabricaId INTEGER NULL REFERENCES Fabrica(Id) ... como columna
+                sql = Regex.Replace(sql, $@",\s*{id}{c}{fin}\s+[^,]*?REFERENCES\s+{id}Fabrica{fin}\s*(\([^)]*\))?[^,)]*", "", RegexOptions.IgnoreCase);
+            }
+
+            if (Regex.IsMatch(sql, @"\bFabrica\b", RegexOptions.IgnoreCase))
+            {
+                // No se pudo sacar la columna de la definición: como red de seguridad se crea una tabla Fabrica vacía,
+                // así la FK vuelve a tener a dónde apuntar (las columnas FabricaId quedaron en NULL en la v15).
+                Ejecutar(cn, tx, "CREATE TABLE IF NOT EXISTS Fabrica (Id INTEGER PRIMARY KEY)");
+                return;
+            }
+
+            var nueva = $"{tabla}_v18";
+            sql = Regex.Replace(sql, @"^\s*CREATE\s+TABLE\s+(""[^""]+""|\[[^\]]+\]|`[^`]+`|\S+?)(?=\s*\()", $"CREATE TABLE \"{nueva}\"", RegexOptions.IgnoreCase);
+            var columnas = Lista(cn, tx, $"SELECT name FROM pragma_table_info('{tabla}')")
+                .Where(n => !columnasFk.Contains(n, StringComparer.OrdinalIgnoreCase))
+                .Select(n => $"\"{n}\"").ToList();
+            var extras = Lista(cn, tx, $"SELECT sql FROM sqlite_master WHERE type IN ('index','trigger') AND tbl_name = '{tabla}' AND sql IS NOT NULL")
+                .Where(x => !columnasFk.Any(col => Regex.IsMatch(x, $@"\b{Regex.Escape(col)}\b", RegexOptions.IgnoreCase)))
+                .ToList();
+
+            Ejecutar(cn, tx, sql);
+            Ejecutar(cn, tx, $"INSERT INTO \"{nueva}\" ({string.Join(", ", columnas)}) SELECT {string.Join(", ", columnas)} FROM \"{tabla}\"");
+            Ejecutar(cn, tx, $"DROP TABLE \"{tabla}\"");
+            Ejecutar(cn, tx, $"ALTER TABLE \"{nueva}\" RENAME TO \"{tabla}\"");
+            foreach (var x in extras) Ejecutar(cn, tx, x);
+        }
+    }
+
+    private static List<string> Lista(SqliteConnection cn, SqliteTransaction? tx, string sql)
+    {
+        using var cmd = cn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = sql;
+        using var r = cmd.ExecuteReader();
+        var lista = new List<string>();
+        while (r.Read()) if (!r.IsDBNull(0)) lista.Add(r.GetString(0));
+        return lista;
+    }
+
+    private const string EsquemaDestinos = """
+        CREATE TABLE IF NOT EXISTS DestinoIsotanque (
+            Id            INTEGER PRIMARY KEY,
+            Lugar         TEXT NULL UNIQUE COLLATE NOCASE,
+            Senores       TEXT NOT NULL,
+            Nombre        TEXT NULL,
+            Cuit          TEXT NULL,
+            Domicilio     TEXT NULL,
+            Localidad     TEXT NULL,
+            CodigoPostal  TEXT NULL,
+            Provincia     TEXT NULL,
+            Telefono      TEXT NULL,
+            CondicionIva  TEXT NULL,
+            PorDefecto    INTEGER NOT NULL DEFAULT 0 CHECK (PorDefecto IN (0,1)),
+            Activo        INTEGER NOT NULL DEFAULT 1 CHECK (Activo IN (0,1))
+        )
+        """;
 
     internal static readonly string[] EsquemaV2 =
     [
@@ -263,6 +461,7 @@ public static class DbInitializer
             CartaPorteDevolucion       TEXT NULL,
             ViajeDevolucionId          INTEGER NULL,
             FechaDevuelto              TEXT NULL,
+            EsperoEnArana              INTEGER NULL,
             Observaciones              TEXT NULL,
             FechaAlta                  TEXT NOT NULL DEFAULT (datetime('now','localtime'))
         )
@@ -312,6 +511,33 @@ public static class DbInitializer
         cmd.Parameters.AddWithValue("$v", cfg.CaiVencimiento is { } v ? v.ToString("yyyy-MM-dd") : DBNull.Value);
         cmd.Parameters.AddWithValue("$d", cfg.NumeroDesde);
         cmd.Parameters.AddWithValue("$h", cfg.NumeroHasta);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// El destinatario que estaba en Configuración (YPF S.A. y sus datos) pasa a ser el destino por defecto, una sola vez.
+    /// Los lugares con datos propios (CARMOCAL VARELA, etc.) se cargan después en Maestros › Destinos.
+    /// </summary>
+    public static void DestinoDesdeConfiguracion(ConfigCartaPorte cfg)
+    {
+        using var cn = new SqliteConnection($"Data Source={AppPaths.DatabaseFile}");
+        cn.Open();
+        if (Escalar<long>(cn, "SELECT COUNT(*) FROM DestinoIsotanque") > 0) return;
+        using var cmd = cn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO DestinoIsotanque (Senores, Nombre, Cuit, Domicilio, Localidad, CodigoPostal, Provincia, Telefono, CondicionIva, PorDefecto, Activo)
+            VALUES ($s, $n, $cuit, $d, $l, $cp, $p, $t, $iva, 1, 1)
+            """;
+        static object V(string? x) => string.IsNullOrWhiteSpace(x) ? DBNull.Value : x.Trim();
+        cmd.Parameters.AddWithValue("$s", string.IsNullOrWhiteSpace(cfg.Senores) ? "YPF S.A." : cfg.Senores.Trim());
+        cmd.Parameters.AddWithValue("$n", V(cfg.Nombre));
+        cmd.Parameters.AddWithValue("$cuit", V(cfg.Cuit));
+        cmd.Parameters.AddWithValue("$d", V(cfg.Domicilio));
+        cmd.Parameters.AddWithValue("$l", V(cfg.Localidad));
+        cmd.Parameters.AddWithValue("$cp", V(cfg.CodigoPostal));
+        cmd.Parameters.AddWithValue("$p", V(cfg.Provincia));
+        cmd.Parameters.AddWithValue("$t", V(cfg.Telefono));
+        cmd.Parameters.AddWithValue("$iva", V(cfg.CondicionIva));
         cmd.ExecuteNonQuery();
     }
 

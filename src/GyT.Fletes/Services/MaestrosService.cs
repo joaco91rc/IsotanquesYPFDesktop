@@ -73,7 +73,7 @@ public class MaestrosService(IDbContextFactory<FletesDbContext> dbf)
     }
 
     /// <summary>
-    /// Choferes, tractores y semis guardan el nombre del transportista: si se renombra, se actualiza en todos
+    /// Tractores, semis y choferes guardan el nombre del transportista: si se renombra, se actualiza en todos
     /// (y en los viajes no hace falta, porque el viaje guarda el chofer y la patente, no el transportista).
     /// </summary>
     public async Task GuardarTransportistaAsync(Transportista t)
@@ -127,6 +127,63 @@ public class MaestrosService(IDbContextFactory<FletesDbContext> dbf)
         await db.SaveChangesAsync();
     }
 
+    public async Task<List<DestinoIsotanque>> DestinosAsync(bool soloActivos = false)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        return await db.DestinosIsotanque.AsNoTracking().Where(d => !soloActivos || d.Activo)
+            .OrderByDescending(d => d.PorDefecto).ThenBy(d => d.Lugar).ThenBy(d => d.Senores).ToListAsync();
+    }
+
+    /// <summary>
+    /// Un destino por lugar de entrega. Siempre queda uno solo "por defecto" (sin lugar), que es el que usan
+    /// los lugares sin datos propios: si se marca otro, el anterior deja de serlo; si se desmarca el único, se mantiene.
+    /// </summary>
+    public async Task GuardarDestinoAsync(DestinoIsotanque d)
+    {
+        d.Senores = Texto.Limpio(d.Senores) ?? "";
+        if (d.Senores.Length == 0) throw new InvalidOperationException("Señor/es es obligatorio.");
+        d.Nombre = Texto.Limpio(d.Nombre);
+        d.Domicilio = Texto.Limpio(d.Domicilio);
+        d.Localidad = Texto.Limpio(d.Localidad);
+        d.CodigoPostal = Texto.Limpio(d.CodigoPostal);
+        d.Provincia = Texto.Limpio(d.Provincia);
+        d.Telefono = Texto.Limpio(d.Telefono);
+        d.CondicionIva = Texto.Limpio(d.CondicionIva);
+        d.Cuit = Texto.Limpio(d.Cuit);
+        if (d.Cuit is { } cuit)
+        {
+            var digitos = new string(cuit.Where(char.IsDigit).ToArray());
+            if (digitos.Length != 11) throw new InvalidOperationException($"El CUIT de {d.Senores} tiene que tener 11 números.");
+            d.Cuit = $"{digitos[..2]}-{digitos[2..10]}-{digitos[10..]}";
+        }
+
+        await using var db = await dbf.CreateDbContextAsync();
+        d.Lugar = Texto.Limpio(d.Lugar);
+        if (d.Lugar is { } lugar)
+        {
+            var nombres = await db.Lugares.AsNoTracking().Select(l => l.Nombre).ToListAsync();
+            d.Lugar = nombres.FirstOrDefault(n => Texto.Clave(n) == Texto.Clave(lugar))
+                ?? throw new InvalidOperationException($"El lugar \"{lugar}\" no existe: cargalo primero en Lugares.");
+            if (await db.DestinosIsotanque.AnyAsync(x => x.Lugar == d.Lugar && x.Id != d.Id))
+                throw new InvalidOperationException($"{d.Lugar} ya tiene sus datos cargados: editá ese destino.");
+        }
+        // "Por defecto" es solo el destino sin lugar (el que usan los lugares sin datos propios). Un destino con lugar
+        // ya es el de ese lugar: si viene marcado (planilla con SI en toda la columna), se ignora en vez de rechazarlo.
+        if (d.Lugar is not null) d.PorDefecto = false;
+        if (d.PorDefecto && !d.Activo)
+            throw new InvalidOperationException("El destino por defecto no puede estar inactivo: marcá otro como por defecto primero.");
+        var hayOtroPorDefecto = await db.DestinosIsotanque.AnyAsync(x => x.PorDefecto && x.Id != d.Id);
+        if (!d.PorDefecto && d.Lugar is null && !hayOtroPorDefecto)
+            d.PorDefecto = true;   // el primero sin lugar queda como por defecto
+
+        await using var tx = await db.Database.BeginTransactionAsync();
+        if (d.PorDefecto)
+            await db.DestinosIsotanque.Where(x => x.PorDefecto && x.Id != d.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.PorDefecto, false));
+        if (d.Id == 0) db.DestinosIsotanque.Add(d); else db.DestinosIsotanque.Update(d);
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+    }
+
     public async Task GuardarSemiAsync(Semi s)
     {
         s.Patente = Patentes.Normalizar(s.Patente);
@@ -153,8 +210,12 @@ public class MaestrosService(IDbContextFactory<FletesDbContext> dbf)
         await using var db = await dbf.CreateDbContextAsync();
         if (await db.Lugares.AnyAsync(x => x.Nombre == l.Nombre && x.Id != l.Id))
             throw new InvalidOperationException($"Ya existe el lugar {l.Nombre}.");
+        var anterior = l.Id == 0 ? null : await db.Lugares.AsNoTracking().Where(x => x.Id == l.Id).Select(x => x.Nombre).FirstOrDefaultAsync();
         if (l.Id == 0) db.Lugares.Add(l); else db.Lugares.Update(l);
         await db.SaveChangesAsync();
+        // El destino de la carta de porte guarda el nombre del lugar: si se renombra, lo sigue.
+        if (anterior is not null && anterior != l.Nombre)
+            await db.DestinosIsotanque.Where(d => d.Lugar == anterior).ExecuteUpdateAsync(u => u.SetProperty(d => d.Lugar, l.Nombre));
     }
 
     public Task<Semi> CrearSemiAsync(string patente, bool esAranaYpf) =>

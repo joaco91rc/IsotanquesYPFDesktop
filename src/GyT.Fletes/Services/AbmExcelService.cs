@@ -55,13 +55,21 @@ public class AbmExcelService
 
             var valorClave = textos[clave];
             var k = ClaveDe(clave, valorClave);
-            var existente = k.Length > 0 && porClave.TryGetValue(k, out var e) ? e : null;
+            var existente = (k.Length > 0 || clave.Meta.ClaveOpcional) && porClave.TryGetValue(k, out var e) ? e : null;
             var item = existente is null ? new T() : AbmCampo.Clonar(existente);
-            var fila = new FilaAbm<T> { Fila = r, Clave = k.Length > 0 && clave.Meta.EsPatente ? k : valorClave ?? "", Item = item };
+            var textoClave = k.Length > 0 && clave.Meta.EsPatente ? k
+                : k.Length == 0 && clave.Meta.ClaveOpcional ? $"(sin {clave.Meta.Etiqueta.ToLowerInvariant()})" : valorClave ?? "";
+            var fila = new FilaAbm<T> { Fila = r, Clave = textoClave, Item = item };
             filas.Add(fila);
 
-            if (k.Length == 0) { Error(fila, $"Falta {clave.Meta.Etiqueta.ToLowerInvariant()}."); continue; }
-            if (vistas.TryGetValue(k, out var previa)) { Error(fila, $"Repetido en el archivo (igual a la fila {previa})."); continue; }
+            if (k.Length == 0 && !clave.Meta.ClaveOpcional) { Error(fila, $"Falta {clave.Meta.Etiqueta.ToLowerInvariant()}."); continue; }
+            if (vistas.TryGetValue(k, out var previa))
+            {
+                Error(fila, k.Length == 0
+                    ? $"Repetido en el archivo: la fila {previa} también viene sin {clave.Meta.Etiqueta.ToLowerInvariant()}."
+                    : $"{valorClave} está repetido en el archivo (igual a la fila {previa}). Va uno por {clave.Meta.Etiqueta.ToLowerInvariant()}.");
+                continue;
+            }
             vistas[k] = r;
 
             var cambios = false;

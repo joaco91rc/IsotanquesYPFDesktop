@@ -21,7 +21,13 @@
                               Immediate="true" HelperText="Fijate que coincida con el número preimpreso del remito que vas a usar" />
             }
 
-            @if (Accion == AccionCiclo.CartaRetiro)
+            @if (Accion == AccionCiclo.CartaRetiro && Ciclo.CicloOrigenId is not null)
+            {
+                <div class="banner banner-warn"><MudIcon Icon="@Icons.Material.Outlined.LocalCarWash" />
+                    <span><strong>Reingreso desde el lavadero.</strong> La estadía de esta carta corre desde la fecha de la carta hasta que entre a YPF
+                    (si YPF lo pidió otro día, se corrige la fecha de pedido en Corregir datos).</span></div>
+            }
+            else if (Accion == AccionCiclo.CartaRetiro)
             {
                 <span class="muted small">Pedido de YPF para el <strong>@Ciclo.FechaPedido.ToString("dd/MM/yyyy")</strong>. Si lo retiran antes, poné la fecha real: la estadía igual corre desde el pedido.</span>
             }
@@ -48,38 +54,86 @@
                 </div>
             }
 
-            @if (Accion == AccionCiclo.SalioVacio)
+            @if (Accion == AccionCiclo.RechazadoLleno)
             {
-                <HoraInput @bind-Time="_hora" Label="Hora de salida" Required="true"
-                           HelperText="Escribila (ej. 15:30). A las 14:01 o más suma estadía de 14 hs en la carta de retiro" />
+                <div class="banner banner-warn"><MudIcon Icon="@Icons.Material.Outlined.LocalCarWash" />
+                    <span>YPF lo rechaza <strong>lleno</strong> (por ejemplo, porque pierde) y se lleva al lavadero. Después se genera la
+                    <strong>carta de devolución LLENO</strong> (cobra flete y estadía como cualquier devolución) y, cuando vuelva la carta,
+                    queda abierto el <strong>reingreso</strong>: el retiro lleno desde el lavadero, que sigue el ciclo normal.</span></div>
+            }
+            @if (Ciclo.DevolucionLleno && Accion is AccionCiclo.ProgramarDevolucion or AccionCiclo.Devuelto)
+            {
+                <div class="banner banner-warn"><MudIcon Icon="@Icons.Material.Outlined.LocalCarWash" />
+                    <span><strong>Devolución LLENO al lavadero</strong> (YPF lo rechazó): la carta sale como LLENO.
+                    @(Accion == AccionCiclo.Devuelto ? " Al guardar queda abierto el reingreso desde el lavadero." : "")</span></div>
+            }
+            @if (Accion is AccionCiclo.SalioVacio or AccionCiclo.RechazadoLleno)
+            {
+                @if (Accion == AccionCiclo.SalioVacio)
+                {
+                    <HoraInput @bind-Time="_hora" Label="Hora de salida" Required="true"
+                               HelperText="Escribila (ej. 15:30). A las 14:01 o más suma estadía de 14 hs en la carta de retiro" />
+                }
+                <Combo TValue="int?" @bind-Value="_d.SemiId" Label="Salió de YPF en el semi" Clearable="true"
+                       HelperText="Viene el del retiro: cambialo si salió en otro. Define la estadía de la devolución"
+                       Items="@(_semis.Select(s => new ComboItem<int?>(s.Id, $"{s.Patente} · {s.Tipo}")))" />
+                @if (_semis.FirstOrDefault(s => s.Id == _d.SemiId) is { } semiSalida)
+                {
+                    <div class="banner @(semiSalida.EsAranaYPF ? "banner-ok" : "banner-warn")">
+                        <MudIcon Icon="@Icons.Material.Outlined.Schedule" />
+                        <span>@(semiSalida.EsAranaYPF
+                            ? "Araña de YPF: la devolución no va a sumar estadía, aunque después se devuelva en un semi de G&T."
+                            : "Semi de G&T: la devolución suma estadía desde hoy hasta la fecha de devolución, aunque se devuelva en una araña de YPF.")</span>
+                    </div>
+                }
             }
 
             @if (Accion == AccionCiclo.CartaRetiro)
             {
-                <Combo TValue="int?" @bind-Value="_d.LugarId" Label="Retira en" Items="@(_lugares.Where(l => !l.EsPlantaDescarga).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
+                <Combo TValue="int?" @bind-Value="_d.LugarId" Label="Retira en" Items="@(LugaresCombo.RetiroODevolucion(_lugares))" />
             }
             @if (Accion is AccionCiclo.CartaRetiro or AccionCiclo.EntroPlanta)
             {
                 <Combo TValue="int?" @bind-Value="_d.PlantaId" Label="Planta de descarga" Items="@(_lugares.Where(l => l.EsPlantaDescarga).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
             }
-            @if (Accion == AccionCiclo.ProgramarDevolucion)
+            @if (Accion is AccionCiclo.ProgramarDevolucion or AccionCiclo.RechazadoLleno)
             {
-                <Combo TValue="int?" @bind-Value="_d.LugarId" Label="Lugar de devolución" Items="@(_lugares.Where(l => !l.EsPlantaDescarga).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
+                <Combo TValue="int?" @bind-Value="_d.LugarId" Label="@(Accion == AccionCiclo.RechazadoLleno || Ciclo.DevolucionLleno ? "Lavadero (adónde va lleno)" : "Lugar de devolución")" Items="@(LugaresCombo.RetiroODevolucion(_lugares))" />
             }
 
             @if (VuelveCarta)
             {
                 <span class="muted small">Copiá los datos que completó tráfico en la carta de porte @(Accion == AccionCiclo.LlegoPlaya ? Ciclo.CartaPorteRetiro : Ciclo.CartaPorteDevolucion).</span>
                 <MudGrid Spacing="2">
-                    <MudItem xs="12" sm="6">
-                        <Combo TValue="int?" @bind-Value="_d.SemiId" Label="Semi" Items="@(_semis.Select(s => new ComboItem<int?>(s.Id, $"{s.Patente} · {s.Tipo}")))" />
-                    </MudItem>
                     <MudItem xs="12" sm="6"><TractorInput @bind-Value="_d.Tractor" /></MudItem>
+                    <MudItem xs="12" sm="6">
+                        <Combo TValue="int?" @bind-Value="_d.SemiId" Label="Semi"
+                               HelperText="@(Accion == AccionCiclo.Devuelto && _semiSalida is not null ? "Viene el semi con el que salió de YPF: cambialo si lo devolvieron en otro" : null)"
+                               Items="@(_semis.Select(s => new ComboItem<int?>(s.Id, $"{s.Patente} · {s.Tipo}")))" />
+                    </MudItem>
                     <MudItem xs="12">
                         <Combo TValue="int?" @bind-Value="_d.ChoferId" Label="Chofer" Clearable="true" Items="@(_choferes.Select(c => new ComboItem<int?>(c.Id, c.Etiqueta)))" />
                     </MudItem>
                     @if (Accion == AccionCiclo.Devuelto)
                     {
+                        @if (_semiSalida is { } ss)
+                        {
+                            var salio = Ciclo.FechaSalidaVacio;
+                            var devuelto = _fecha is { } fd ? DateOnly.FromDateTime(fd) : (DateOnly?)null;
+                            var dias = salio is { } a && devuelto is { } b ? Math.Max(0, b.DayNumber - a.DayNumber) : 0;
+                            var patente = _semis.FirstOrDefault(s => s.Id == ss.SemiId)?.Patente;
+                            <MudItem xs="12">
+                                <div class="banner @(ss.EsArana || dias == 0 ? "banner-ok" : "banner-warn")">
+                                    <MudIcon Icon="@Icons.Material.Outlined.Schedule" />
+                                    <span>
+                                        Estadía de la devolución: salió de YPF en @(ss.EsArana ? "una araña de YPF" : "un semi de G&T") @(patente is null ? "" : $"({patente})")
+                                        @if (ss.EsArana) { <strong>· no suma estadía</strong><span>, aunque se devuelva en un semi de G&amp;T.</span> }
+                                        else if (dias == 0) { <strong>· mismo día, sin estadía.</strong> }
+                                        else { <strong>· @dias @(dias == 1 ? "día" : "días")</strong><span> (salida @salio?.ToString("dd/MM") → devolución @devuelto?.ToString("dd/MM")), aunque se devuelva en una araña de YPF.</span> }
+                                    </span>
+                                </div>
+                            </MudItem>
+                        }
                         <MudItem xs="12" sm="6">
                             <MudTextField T="string" @bind-Value="_d.ReporteLavadero" Label="Nº reporte de lavadero" Variant="Variant.Outlined"
                                           HelperText="Si todavía no lo tenés, lo cargás después en Devoluciones" />
@@ -121,6 +175,8 @@
     private List<Chofer> _choferes = [];
     private string? _error;
     private bool _guardando;
+    /// <summary>Semi con el que salió vacío de YPF (el indicado en la salida o el del retiro): define la estadía de la devolución.</summary>
+    private (int SemiId, bool EsArana)? _semiSalida;
 
     private bool EsCarta => Accion is AccionCiclo.CartaRetiro or AccionCiclo.ProgramarDevolucion;
     private ModoCarta _modo = ModoCarta.Imprimir;
@@ -133,7 +189,8 @@
         AccionCiclo.EntroPlanta => "Entró a YPF el",
         AccionCiclo.SalioVacio => "Salió vacío el",
         AccionCiclo.SolicitarDevolucion => "Pedí la devolución el",
-        AccionCiclo.ProgramarDevolucion => "Fecha de devolución (la que informó YPF)",
+        AccionCiclo.ProgramarDevolucion => Ciclo.DevolucionLleno ? "Fecha en que se lleva al lavadero" : "Fecha de devolución (la que informó el lavadero)",
+        AccionCiclo.RechazadoLleno => "YPF lo rechazó (salió lleno) el",
         _ => "Devuelto el"
     };
 
@@ -146,11 +203,24 @@
         _d.PlantaId = Ciclo.PlantaId ?? _lugares.FirstOrDefault(l => l.EsPlantaDescarga && l.Nombre == "CILE")?.Id;
         if (Accion == AccionCiclo.CartaRetiro)
         {
-            _d.LugarId = _lugares.FirstOrDefault(l => l.Nombre == "EXOLOGISTICA")?.Id;
+            _d.LugarId = Ciclo.LugarRetiroId ?? _lugares.FirstOrDefault(l => Texto.Clave(l.Nombre) == "EXOLOGISTICA")?.Id;   // reingreso: el lavadero
         }
         if (Accion == AccionCiclo.LlegoPlaya) _fechaRetiro = Ciclo.FechaRetiro;
         if (Accion == AccionCiclo.Devuelto && Ciclo.FechaDevolucionProgramada is { } p) _fecha = p.ToDateTime(TimeOnly.MinValue);
-        if (Accion == AccionCiclo.Devuelto) _d.ReporteLavadero = Ciclo.ReporteLavadero;
+        if (Accion == AccionCiclo.ProgramarDevolucion) _d.LugarId = Ciclo.LugarDevolucionId;   // devolución lleno: el lavadero elegido
+        if (Accion is AccionCiclo.SalioVacio or AccionCiclo.RechazadoLleno)
+        {
+            // Sale en el mismo semi con el que entró (el del retiro), salvo que se cambie.
+            var actual = await Isotanques.SemiDeSalidaAsync(Ciclo.Id);
+            if (actual is { } sa && _semis.Any(s => s.Id == sa.SemiId)) _d.SemiId = sa.SemiId;
+        }
+        if (Accion == AccionCiclo.Devuelto)
+        {
+            _d.ReporteLavadero = Ciclo.ReporteLavadero;
+            // La carta de devolución trae el semi con el que salió de YPF.
+            _semiSalida = await Isotanques.SemiDeSalidaAsync(Ciclo.Id);
+            if (_semiSalida is { } ss && _semis.Any(s => s.Id == ss.SemiId)) _d.SemiId = ss.SemiId;
+        }
     }
 
     private async Task Guardar()

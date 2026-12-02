@@ -1,0 +1,56 @@
+@* Estadías reclamadas sobre viajes ya liquidados. Con OnEditar / OnEliminar muestra las acciones (solo para las que no se liquidaron). *@
+<MudTable T="ReclamoEstadia" Items="Reclamos" Elevation="0" Class="tabla" Hover="true" Dense="true" HorizontalScrollbar="true">
+    <HeaderContent>
+        <MudTh>Isotanque</MudTh><MudTh>Carta de porte</MudTh><MudTh>Ruta</MudTh><MudTh>Viaje</MudTh>
+        <MudTh Class="right">Días</MudTh><MudTh Class="right">Valor día</MudTh><MudTh Class="right">Importe</MudTh>
+        <MudTh>Estado</MudTh><MudTh>Motivo</MudTh>
+        @if (ConAcciones) { <MudTh></MudTh> }
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd><span class="patente">@context.Viaje?.Isotanque</span></MudTd>
+        <MudTd><span class="num" style="font-weight: 700">@context.Viaje?.CartaPorte</span></MudTd>
+        <MudTd><span style="font-weight: 600; font-size: 13px">@context.Viaje?.Origen?.Nombre → @context.Viaje?.Destino?.Nombre</span></MudTd>
+        <MudTd>
+            <span class="num">@context.Viaje?.FechaSalidaYPF.ToString("dd/MM/yyyy")</span>
+            @if (context.Viaje?.Liquidacion is { } lv) { <span class="muted small"> · liq. Nº @lv.Numero</span> }
+        </MudTd>
+        <MudTd Class="right num" Style="font-weight: 700">@context.Dias</MudTd>
+        <MudTd Class="right num">@Dinero.Fmt(context.ValorDiaCent)</MudTd>
+        <MudTd Class="right num" Style="font-weight: 700">@Dinero.Fmt(context.ImporteCent)</MudTd>
+        <MudTd>
+            @if (context.Liquidacion is { } l)
+            {
+                <span class="chip chip-ok">Cobrado en Nº @l.Numero</span>
+            }
+            else
+            {
+                <span class="chip chip-warn">Próxima liquidación</span>
+            }
+        </MudTd>
+        <MudTd><span class="small">@context.Motivo</span></MudTd>
+        @if (ConAcciones)
+        {
+            <MudTd Class="right" Style="white-space: nowrap">
+                @if (context.LiquidacionId is null)
+                {
+                    <MudTooltip Text="Corregir">
+                        <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="Corregir" OnClick="@(() => OnEditar.InvokeAsync(context))" />
+                    </MudTooltip>
+                    <MudTooltip Text="Eliminar">
+                        <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Color="Color.Error" aria-label="Eliminar" OnClick="@(() => OnEliminar.InvokeAsync(context))" />
+                    </MudTooltip>
+                }
+            </MudTd>
+        }
+    </RowTemplate>
+    <NoRecordsContent><span class="muted">@SinDatos</span></NoRecordsContent>
+</MudTable>
+
+@code {
+    [Parameter, EditorRequired] public IEnumerable<ReclamoEstadia> Reclamos { get; set; } = [];
+    [Parameter] public EventCallback<ReclamoEstadia> OnEditar { get; set; }
+    [Parameter] public EventCallback<ReclamoEstadia> OnEliminar { get; set; }
+    [Parameter] public string SinDatos { get; set; } = "No hay estadías reclamadas.";
+
+    private bool ConAcciones => OnEditar.HasDelegate || OnEliminar.HasDelegate;
+}

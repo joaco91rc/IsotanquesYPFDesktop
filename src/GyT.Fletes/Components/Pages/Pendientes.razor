@@ -5,6 +5,8 @@
 @inject ISnackbar Snackbar
 @inject NavigationManager Nav
 @inject CargasPuertoService CargasPuerto
+@inject AppSettings Settings
+@inject CartaPorteService Cartas
 @inject IFileDialogService Archivos
 
 <PageHeader Crumb="Inicio" Titulo="Viajes pendientes"
@@ -14,7 +16,7 @@
         <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Summarize" Href="resumen">Ver resumen</MudButton>
         <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.UploadFile" Href="importar">Importar Excel</MudButton>
         <MudButton Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" Href="liquidacion/nueva"
-                   Disabled="@(_datos is null || _datos.Viajes.Count == 0)">Generar liquidación</MudButton>
+                   Disabled="@(_datos is null || !_datos.HayParaLiquidar)">Generar liquidación</MudButton>
     </Acciones>
 </PageHeader>
 
@@ -38,6 +40,14 @@ else
              Detalle="@(_datos.ConErrores > 0 ? $"{_datos.ConErrores} bloquean la liquidación" : "No bloquean la liquidación")" />
     </section>
 
+    @if (_datos.Reclamos.Count > 0)
+    {
+        <div class="banner banner-ok" role="status">
+            <MudIcon Icon="@Icons.Material.Outlined.ReceiptLong" />
+            <span class="grow"><strong>@_datos.Reclamos.Count estadía(s) reclamada(s) por @Dinero.Fmt(_datos.ReclamosCent)</strong> (sin IVA) entran en la próxima liquidación.
+                <a href="reclamos">Ver reclamos</a></span>
+        </div>
+    }
     @if (_datos.ConErrores > 0)
     {
         <div class="banner banner-error" role="alert">
@@ -83,7 +93,8 @@ else
             <div class="card-head" style="border-bottom: 1px solid var(--line)">
                 <div>
                     <h2 style="font-size: 16px">Cargas de puerto a completar · @_cargas.Count</h2>
-                    <span class="muted small">Vienen del Excel de YPF. Cuando se hace el viaje, completá semi, tractor y chofer y pasa a la lista de abajo.</span>
+                    <span class="muted small">Vienen del Excel de YPF. Las que hace G&amp;T (no Carvet) llevan carta de porte: generala antes del viaje.
+                        Cuando se hace el viaje, completá tractor, semi y chofer y pasa a la lista de abajo.</span>
                 </div>
                 <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Add" OnClick="@(() => NuevoAbastecimiento(null))">Viaje sin Excel</MudButton>
             </div>
@@ -92,7 +103,7 @@ else
                 <MudTable T="CargaPuerto" Items="_cargas" Dense="true" Elevation="0" Class="tabla" Hover="true">
                     <HeaderContent>
                         <MudTh>Contenedor</MudTh><MudTh>Producto</MudTh><MudTh>CILE Nº</MudTh><MudTh>Desde</MudTh>
-                        <MudTh>Salida de puerto</MudTh><MudTh>Vence forzoso</MudTh><MudTh Class="right"></MudTh>
+                        <MudTh>Salida de puerto</MudTh><MudTh>Vence forzoso</MudTh><MudTh>Carta de porte</MudTh><MudTh Class="right"></MudTh>
                     </HeaderContent>
                     <RowTemplate>
                         <MudTd><span class="patente">@context.Contenedor</span></MudTd>
@@ -101,6 +112,25 @@ else
                         <MudTd>@(context.Origen?.Nombre ?? context.Terminal)</MudTd>
                         <MudTd Class="num">@(context.SalidaPuerto?.ToString("dd/MM") ?? "—")</MudTd>
                         <MudTd Class="num">@(context.VencimientoForzoso?.ToString("dd/MM") ?? "—")</MudTd>
+                        <MudTd Style="white-space: nowrap">
+                            @if (_cartasCarga.TryGetValue(context.Id, out var nro))
+                            {
+                                <span class="chip chip-ok"><MudIcon Icon="@Icons.Material.Outlined.Description" />Nº @nro</span>
+                                <MudTooltip Text="Imprimir la carta">
+                                    <MudIconButton Icon="@Icons.Material.Outlined.Print" Size="Size.Small" aria-label="Imprimir la carta" OnClick="@(() => ImprimirCartaCarga(context))" />
+                                </MudTooltip>
+                            }
+                            else if (EsCarvet(context))
+                            {
+                                <MudTooltip Text="La hace Carvet: no lleva carta de porte de G&T">
+                                    <span class="muted small">Carvet · sin carta</span>
+                                </MudTooltip>
+                            }
+                            else
+                            {
+                                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Description" OnClick="@(() => CartaCarga(context))">Carta de porte</MudButton>
+                            }
+                        </MudTd>
                         <MudTd Class="right" Style="white-space: nowrap">
                             <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => NuevoAbastecimiento(context))">Completar viaje</MudButton>
                             <MudTooltip Text="Borrar (no se hizo)">
@@ -226,11 +256,12 @@ else
     {
         _datos = await Liquidaciones.VistaPreviaAsync(incluyeInterno: true, incluirEnCurso: true);
         _cargas = await CargasPuerto.AcompletarAsync();
+        _cartasCarga = await Cartas.CartasDeCargasAsync();
         var listos = _datos.Viajes.Where(v => !v.EnCurso).ToList();
         _liquidable = new DatosLiquidacion
         {
             // El Interno va una vez por liquidación: sin viajes para liquidar no se suma.
-            Viajes = listos, IncluyeInterno = listos.Count > 0,
+            Viajes = listos, IncluyeInterno = listos.Count > 0, Reclamos = _datos.Reclamos,
             InternoCent = _datos.InternoCent, InternoVigencia = _datos.InternoVigencia, PorcentajeIva = _datos.PorcentajeIva
         };
         _avisos = _datos.Viajes.SelectMany(v => Calculo.Advertencias(v).Select(m => (v, m))).ToList();
@@ -238,6 +269,26 @@ else
     }
 
     private List<CargaPuerto> _cargas = [];
+    private Dictionary<int, string> _cartasCarga = [];
+
+    /// <summary>Las de Carvet no llevan carta de G&amp;T; las terminales de la excepción (Configuración › Cargas de puerto) las hace G&amp;T.</summary>
+    private bool EsCarvet(CargaPuerto c) => Settings.CargasPuerto.Precarga(c.Origen?.Nombre, c.Terminal);
+
+    private async Task CartaCarga(CargaPuerto carga)
+    {
+        var p = new DialogParameters<CartaSueltaDialog> { { x => x.Carga, carga } };
+        var dlg = await Dialogos.ShowAsync<CartaSueltaDialog>($"Carta de porte · carga {carga.Contenedor}", p,
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        if (await dlg.Result is not { Canceled: false, Data: ResultadoCartaSuelta r }) return;
+        if (r.Modo == ModoCarta.Imprimir) { Nav.NavigateTo($"carta/suelta/{r.Id}"); return; }
+        Snackbar.Add("Carta generada. Al completar el viaje se usa ese número.", Severity.Success);
+        await Cargar();
+    }
+
+    private async Task ImprimirCartaCarga(CargaPuerto carga)
+    {
+        if (await Cartas.SueltaDeCargaAsync(carga.Id) is { } c) Nav.NavigateTo($"carta/suelta/{c.Id}");
+    }
 
     private async Task ImportarCargasPuerto()
     {

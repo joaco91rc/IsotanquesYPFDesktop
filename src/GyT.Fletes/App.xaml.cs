@@ -36,6 +36,7 @@ public partial class App : Application
             var settings = AppSettings.Load();
             DbInitializer.EnsureDatabase();
             DbInitializer.TalonarioDesdeConfiguracion(settings.CartaPorte);
+            DbInitializer.DestinoDesdeConfiguracion(settings.CartaPorte);
 
             var sc = new ServiceCollection();
             sc.AddWpfBlazorWebView();
@@ -71,6 +72,7 @@ public partial class App : Application
             sc.AddSingleton<TalonariosService>();
             sc.AddTransient<CartaPorteService>();
             sc.AddTransient<CargasPuertoService>();
+            sc.AddTransient<ReclamosEstadiaService>();
             sc.AddSingleton<ColaImpresionCartas>();
 
             _services = sc.BuildServiceProvider();

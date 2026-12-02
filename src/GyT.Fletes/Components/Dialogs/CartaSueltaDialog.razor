@@ -1,0 +1,170 @@
+@* Carta de porte suelta: viaje extraordinario (isotanque con pérdida al lavadero, traslado puntual) o carga de puerto que hace G&T.
+   Usa el talonario y la impresión de siempre. El viaje se completa cuando vuelve la carta. *@
+@inject CartaPorteService Cartas
+@inject MaestrosService Maestros
+
+<MudDialog>
+    <DialogContent>
+        <div class="stack" style="padding-top: 4px">
+            @if (Carga is not null)
+            {
+                <div class="banner banner-ok"><MudIcon Icon="@Icons.Material.Outlined.DirectionsBoat" />
+                    <span>Carga de puerto <span class="patente">@Carga.Contenedor</span> · @Carga.Producto@(Carga.Buque is { } b ? $" · buque {b}" : "").
+                    La hace G&amp;T, así que lleva carta de porte. Cuando vuelva, completá el viaje desde la carga.</span></div>
+            }
+            else if (_c.Id == 0)
+            {
+                <span class="muted small">
+                    Para viajes fuera del pedido semanal: un isotanque con pérdida que va al lavadero y vuelve a YPF o a Exologística,
+                    un traslado entre lugares, etc. Cuando vuelva la carta, completás tractor, semi y chofer y el viaje pasa a Pendientes.
+                </span>
+            }
+
+            @foreach (var (bloquea, texto) in Cartas.Avisos(_c.Numero))
+            {
+                <div class="banner @(bloquea ? "banner-error" : "banner-warn")"><MudIcon Icon="@Icons.Material.Outlined.WarningAmber" /><span>@texto</span></div>
+            }
+
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="6">
+                    <MudTextField T="string" @bind-Value="_c.Numero" Label="Número de carta de porte (remito)" Variant="Variant.Outlined" Required="true"
+                                  Immediate="true" AutoFocus="@(_c.Id == 0)" HelperText="Fijate que coincida con el remito preimpreso" />
+                </MudItem>
+                <MudItem xs="12" sm="6"><FechaInput @bind-Fecha="_fecha" Label="Fecha de la carta" /></MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <Combo TValue="int?" @bind-Value="_origen" Label="Origen (lugar de carga)" Items="@(LugaresCombo.RetiroODevolucion(_lugares))" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <Combo TValue="int?" @bind-Value="_destino" Label="Destino (lugar de entrega)" Items="@(LugaresCombo.RetiroODevolucion(_lugares))" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudTextField T="string" Value="_c.Isotanque" ValueChanged="@(v => _c.Isotanque = IsotanquesService.Normalizar(v))"
+                                  Label="Isotanque / contenedor" Variant="Variant.Outlined" Required="true" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudAutocomplete T="string" @bind-Value="_c.Producto" Label="Producto" SearchFunc="BuscarProducto" CoerceValue="true"
+                                     ResetValueOnEmptyText="false" MaxItems="12" Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudToggleGroup T="bool" @bind-Value="_c.Lleno" Color="Color.Primary" Size="Size.Small" CheckMark="false" Disabled="@(Carga is not null)">
+                        <MudToggleItem Value="true" Text="Viaja LLENO" />
+                        <MudToggleItem Value="false" Text="Viaja VACÍO" />
+                    </MudToggleGroup>
+                </MudItem>
+                <MudItem xs="12" sm="3"><MudTextField T="string" @bind-Value="_c.Interno" Label="CILE Nº (interno)" Variant="Variant.Outlined" /></MudItem>
+                <MudItem xs="12" sm="3"><MudTextField T="string" @bind-Value="_c.Codigo" Label="Código / pedido" Variant="Variant.Outlined" /></MudItem>
+
+                <MudItem xs="12">
+                    <MudTextField T="string" @bind-Value="_c.Motivo" Label="Motivo"
+                                  Placeholder="@(Carga is null ? "Ej.: pierde, va al lavadero y vuelve a YPF" : null)"
+                                  HelperText="Queda en las observaciones del viaje" Variant="Variant.Outlined" />
+                </MudItem>
+            </MudGrid>
+
+            @if (_c.Id == 0)
+            {
+                <SelectorModoCarta @bind-Modo="_modo" />
+            }
+
+            @if (_error is not null)
+            {
+                <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_error</span></div>
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialogo.Cancel())">Cancelar</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_guardando" OnClick="Guardar">
+            @(_c.Id == 0 ? "Generar carta" : "Guardar cambios")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    /// <summary>Carta existente para corregir.</summary>
+    [Parameter] public CartaSuelta? Carta { get; set; }
+    /// <summary>Carga de puerto que hace G&T: se arma la carta con sus datos.</summary>
+    [Parameter] public CargaPuerto? Carga { get; set; }
+    /// <summary>Viaje extraordinario de un isotanque del ciclo: trae isotanque, producto, CILE y código.</summary>
+    [Parameter] public IsotanqueCiclo? Ciclo { get; set; }
+
+    private CartaSuelta _c = new();
+    private DateOnly? _fecha = DateOnly.FromDateTime(DateTime.Today);
+    private int? _origen, _destino;
+    private List<Lugar> _lugares = [];
+    private List<string> _productos = [];
+    private ModoCarta _modo = ModoCarta.Imprimir;
+    private string? _error;
+    private bool _guardando;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _lugares = await Maestros.LugaresAsync(soloActivos: true);
+        _productos = (await Maestros.AditivosAsync()).Select(a => a.Nombre).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToList();
+        int? Lugar(string nombre) => _lugares.FirstOrDefault(l => Texto.Clave(l.Nombre) == Texto.Clave(nombre))?.Id;
+
+        if (Carta is not null)
+        {
+            _c = new CartaSuelta
+            {
+                Id = Carta.Id, Numero = Carta.Numero, Tipo = Carta.Tipo, Isotanque = Carta.Isotanque, Producto = Carta.Producto,
+                Lleno = Carta.Lleno, Codigo = Carta.Codigo, Interno = Carta.Interno, Motivo = Carta.Motivo, CargaPuertoId = Carta.CargaPuertoId
+            };
+            _fecha = Carta.Fecha;
+            _origen = Carta.OrigenId;
+            _destino = Carta.DestinoId;
+            return;
+        }
+
+        _c.Numero = await Cartas.SiguienteNumeroAsync() ?? "";
+        if (Carga is not null)
+        {
+            _c.Tipo = TiposCartaSuelta.Abastecimiento;
+            _c.CargaPuertoId = Carga.Id;
+            _c.Isotanque = IsotanquesService.Normalizar(Carga.Contenedor);
+            _c.Producto = Carga.Producto;
+            _c.Interno = Carga.InternoCile;
+            _c.Codigo = Carga.PedidoYpf;
+            _c.Lleno = true;
+            _origen = Carga.OrigenId;
+            _destino = Lugar("EXOLOGISTICA");
+        }
+        else if (Ciclo is not null)
+        {
+            _c.Isotanque = Ciclo.Isotanque;
+            _c.Producto = Ciclo.Aditivo?.Nombre;
+            _c.Interno = Ciclo.Interno;
+            _c.Codigo = Ciclo.CodigoYpf;
+            _origen = Ciclo.PlantaId;
+        }
+    }
+
+    private Task<IEnumerable<string>> BuscarProducto(string? texto, CancellationToken _)
+    {
+        var k = Texto.Clave(texto);
+        IEnumerable<string> r = k.Length == 0 ? _productos : _productos.Where(p => Texto.Clave(p).Contains(k));
+        return Task.FromResult(r);
+    }
+
+    private async Task Guardar()
+    {
+        _error = null;
+        if (_fecha is null) { _error = "Poné la fecha de la carta."; return; }
+        if (_origen is null || _destino is null) { _error = "Elegí el origen y el destino."; return; }
+        _c.Fecha = _fecha.Value;
+        _c.OrigenId = _origen.Value;
+        _c.DestinoId = _destino.Value;
+        _guardando = true;
+        try
+        {
+            var id = await Cartas.GuardarSueltaAsync(_c, yaImpresa: _modo == ModoCarta.YaImpresa);
+            Dialogo.Close(DialogResult.Ok(new ResultadoCartaSuelta(id, _c.Id == 0 ? _modo : ModoCarta.Cola)));
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _guardando = false; }
+    }
+}

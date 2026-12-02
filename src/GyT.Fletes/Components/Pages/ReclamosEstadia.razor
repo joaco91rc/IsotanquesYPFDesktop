@@ -1,0 +1,167 @@
+@page "/reclamos"
+@inject ReclamosEstadiaService Reclamos
+@inject IDialogService Dialogos
+@inject ISnackbar Snackbar
+
+<PageHeader Crumb="Liquidaciones" Titulo="Reclamo de estadías"
+            Subtitulo="Estadías que no se cobraron en viajes ya liquidados. Buscá el viaje por isotanque o carta de porte, cargá los días y entra en la próxima liquidación.">
+    <Acciones>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ArrowForward" Href="@(Prefijo + "liquidacion/nueva")">Ir a generar la liquidación</MudButton>
+    </Acciones>
+</PageHeader>
+
+@if (_reclamos is null)
+{
+    <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+}
+else
+{
+    <section class="grid4" aria-label="Indicadores">
+        <Kpi Etiqueta="Para la próxima liquidación" Valor="@Pendientes.Count().ToString()" Icono="@Icons.Material.Outlined.PendingActions" Tono="@(Pendientes.Any() ? "amb" : "verde")"
+             Detalle="@($"{Pendientes.Sum(r => r.Dias)} días reclamados")" />
+        <Kpi Etiqueta="Importe a reclamar (sin IVA)" Valor="@Dinero.Fmt(Pendientes.Sum(r => r.ImporteCent))" Icono="@Icons.Material.Outlined.ReceiptLong" Tono="rojo"
+             Detalle="Se suma a la próxima liquidación" />
+        <Kpi Etiqueta="Ya cobrados" Valor="@_reclamos.Count(r => r.LiquidacionId != null).ToString()" Icono="@Icons.Material.Outlined.TaskAlt" Tono="gris"
+             Detalle="@Dinero.Fmt(_reclamos.Where(r => r.LiquidacionId != null).Sum(r => r.ImporteCent))" />
+    </section>
+
+    <section class="card" aria-label="Buscar viaje liquidado">
+        <div class="card-head">
+            <div>
+                <h2 style="font-size: 16px">Buscar el viaje</h2>
+                <span class="muted small">Solo viajes ya liquidados. Buscá por isotanque (CRXU 868658-0, o parte) o por número de carta de porte.</span>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center">
+                <MudTextField T="string" @bind-Value="_buscar" Placeholder="Isotanque o carta de porte" Immediate="true" Clearable="true"
+                              Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" Variant="Variant.Outlined" Margin="Margin.Dense"
+                              Style="min-width: 300px" OnKeyDown="Tecla" />
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Buscar" Disabled="_buscando">Buscar</MudButton>
+            </div>
+        </div>
+        @if (_resultados is not null)
+        {
+            <MudTable T="ViajeParaReclamo" Items="_resultados" Elevation="0" Class="tabla" Hover="true" Dense="true" HorizontalScrollbar="true">
+                <HeaderContent>
+                    <MudTh>Carta de porte</MudTh><MudTh>Fecha</MudTh><MudTh>Isotanque</MudTh><MudTh>Ruta</MudTh><MudTh>Tipo</MudTh>
+                    <MudTh Class="right">Días cobrados</MudTh><MudTh Class="right">Estadía cobrada</MudTh><MudTh>Liquidación</MudTh><MudTh></MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd><span class="num" style="font-weight: 700">@context.Viaje.CartaPorte</span></MudTd>
+                    <MudTd><span class="num">@context.Viaje.FechaSalidaYPF.ToString("dd/MM/yyyy")</span></MudTd>
+                    <MudTd><span class="patente">@context.Viaje.Isotanque</span></MudTd>
+                    <MudTd><span style="font-weight: 600; font-size: 13px">@context.Viaje.Ruta</span></MudTd>
+                    <MudTd><TipoChip Normal="@(context.Viaje.EsNormal == true)" /></MudTd>
+                    <MudTd Class="right num">@context.Viaje.DiasEstadia</MudTd>
+                    <MudTd Class="right num">@Dinero.FmtOGuion(context.Viaje.EstadiaCent)</MudTd>
+                    <MudTd>
+                        Nº @context.LiquidacionNumero
+                        @if (context.DiasYaReclamados > 0) { <span class="chip chip-eventual" style="margin-left: 6px">@context.DiasYaReclamados d reclamados</span> }
+                    </MudTd>
+                    <MudTd Class="right">
+                        @if (context.TieneReclamoPendiente)
+                        {
+                            <span class="muted small">Ya tiene reclamo pendiente</span>
+                        }
+                        else
+                        {
+                            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => Reclamar(context))">Reclamar</MudButton>
+                        }
+                    </MudTd>
+                </RowTemplate>
+                <NoRecordsContent><span class="muted">No encontré viajes liquidados con "@_buscado".</span></NoRecordsContent>
+            </MudTable>
+        }
+    </section>
+
+    <section class="card" aria-label="Estadías reclamadas">
+        <div class="card-head">
+            <MudToggleGroup T="string" @bind-Value="_filtro" Color="Color.Primary" Size="Size.Small" CheckMark="false">
+                <MudToggleItem Value="@("pendientes")" Text="@($"Próxima liquidación · {Pendientes.Count()}")" />
+                <MudToggleItem Value="@("cobrados")" Text="@($"Cobrados · {_reclamos.Count(r => r.LiquidacionId != null)}")" />
+                <MudToggleItem Value="@("todos")" Text="@($"Todos · {_reclamos.Count}")" />
+            </MudToggleGroup>
+        </div>
+        <ReclamosTabla Reclamos="Filtrados" OnEditar="Editar" OnEliminar="Eliminar"
+                       SinDatos="@(_filtro == "pendientes" ? "No hay estadías reclamadas para la próxima liquidación." : "No hay reclamos con ese filtro.")" />
+    </section>
+}
+
+@code {
+    /// <summary>"" en la app de escritorio, "ypf/" en el sistema web.</summary>
+    private const string Prefijo = "";
+
+    private List<ReclamoEstadia>? _reclamos;
+    private List<ViajeParaReclamo>? _resultados;
+    private string? _buscar, _buscado;
+    private string _filtro = "pendientes";
+    private bool _buscando;
+
+    private IEnumerable<ReclamoEstadia> Pendientes => _reclamos!.Where(r => r.LiquidacionId == null);
+    private IEnumerable<ReclamoEstadia> Filtrados => _filtro switch
+    {
+        "pendientes" => Pendientes,
+        "cobrados" => _reclamos!.Where(r => r.LiquidacionId != null),
+        _ => _reclamos!
+    };
+
+    protected override async Task OnInitializedAsync() => _reclamos = await Reclamos.ListarAsync();
+
+    private async Task Tecla(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await Buscar();
+    }
+
+    private async Task Buscar()
+    {
+        if (string.IsNullOrWhiteSpace(_buscar) || _buscar.Trim().Length < 3) { Snackbar.Add("Escribí al menos 3 caracteres.", Severity.Info); return; }
+        _buscando = true;
+        try
+        {
+            _buscado = _buscar.Trim();
+            _resultados = await Reclamos.BuscarViajesAsync(_buscado);
+        }
+        finally { _buscando = false; }
+    }
+
+    private async Task Reclamar(ViajeParaReclamo v)
+    {
+        var p = new DialogParameters<ReclamoEstadiaDialog>
+        {
+            { x => x.Viaje, v.Viaje }, { x => x.ValorDiaSugeridoCent, v.ValorDiaSugeridoCent },
+            { x => x.Concepto, v.Concepto }, { x => x.DiasYaReclamados, v.DiasYaReclamados }
+        };
+        var dlg = await Dialogos.ShowAsync<ReclamoEstadiaDialog>($"Reclamar estadía · {v.Viaje.Isotanque}", p, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        if (await dlg.Result is not { Canceled: false }) return;
+        Snackbar.Add("Estadía reclamada: entra en la próxima liquidación.", Severity.Success);
+        await Recargar();
+    }
+
+    private async Task Editar(ReclamoEstadia r)
+    {
+        if (r.Viaje is null) return;
+        var p = new DialogParameters<ReclamoEstadiaDialog> { { x => x.Viaje, r.Viaje }, { x => x.Reclamo, r } };
+        var dlg = await Dialogos.ShowAsync<ReclamoEstadiaDialog>($"Corregir reclamo · {r.Viaje.Isotanque}", p, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        if (await dlg.Result is not { Canceled: false }) return;
+        Snackbar.Add("Reclamo corregido.", Severity.Success);
+        await Recargar();
+    }
+
+    private async Task Eliminar(ReclamoEstadia r)
+    {
+        var ok = await Dialogos.ShowMessageBox("Eliminar reclamo", $"¿Eliminar el reclamo de {r.Dias} días del isotanque {r.Viaje?.Isotanque}?", yesText: "Eliminar", cancelText: "Cancelar");
+        if (ok != true) return;
+        try
+        {
+            await Reclamos.EliminarAsync(r.Id);
+            Snackbar.Add("Reclamo eliminado.", Severity.Success);
+            await Recargar();
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+
+    private async Task Recargar()
+    {
+        _reclamos = await Reclamos.ListarAsync();
+        if (_buscado is not null) _resultados = await Reclamos.BuscarViajesAsync(_buscado);
+    }
+}

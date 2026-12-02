@@ -26,7 +26,7 @@ public class ResultadoCargasPuerto
 
 /// <summary>
 /// Importa el Excel de YPF con las cargas que salen del puerto hacia Exologística (hoja con CONTENEDOR, TERMINAL, REMITO DOXA…).
-/// Quedan como "a completar" hasta que se hace el viaje; ahí se cargan semi, tractor y chofer y pasan a Pendientes.
+/// Quedan como "a completar" hasta que se hace el viaje; ahí se cargan tractor, semi y chofer y pasan a Pendientes.
 /// </summary>
 public class CargasPuertoService(IDbContextFactory<FletesDbContext> dbf, AppEvents eventos)
 {

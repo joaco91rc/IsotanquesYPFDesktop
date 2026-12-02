@@ -9,13 +9,13 @@
 @inject NavigationManager Nav
 
 <PageHeader Crumb="@(EsResumen ? "Resumen" : "Liquidaciones")" Titulo="@(EsResumen ? $"Cuánto llevamos al {DateTime.Today:dd/MM/yyyy}" : "Generar liquidación")"
-            Subtitulo="@(_datos is null ? "" : $"{_datos.Viajes.Count} viajes pendientes con la tarifa de su fecha. Mirar este resumen no genera nada: la liquidación se crea solo si tocás Confirmar.")">
+            Subtitulo="@(_datos is null ? "" : $"{_datos.Viajes.Count} viajes pendientes con la tarifa de su fecha" + (_datos.Reclamos.Count > 0 ? $" y {_datos.Reclamos.Count} estadías reclamadas" : "") + ". Mirar este resumen no genera nada: la liquidación se crea solo si tocás Confirmar.")">
     <Acciones>
-        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Download" Disabled="@(_datos is null || _datos.Viajes.Count == 0)" OnClick="ExportarPrevia">
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Download" Disabled="@(_datos is null || !_datos.HayParaLiquidar)" OnClick="ExportarPrevia">
             Exportar vista previa
         </MudButton>
         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Check" OnClick="Confirmar"
-                   Disabled="@(_datos is null || _datos.Viajes.Count == 0 || _datos.ConErrores > 0 || _generando)">
+                   Disabled="@(_datos is null || !_datos.HayParaLiquidar || _datos.ConErrores > 0 || _generando)">
             Confirmar liquidación Nº @_proximoNumero
         </MudButton>
     </Acciones>
@@ -25,7 +25,7 @@
 {
     <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
 }
-else if (_datos.Viajes.Count == 0)
+else if (!_datos.HayParaLiquidar)
 {
     @if (_datos.ViajesEnCurso > 0)
     {
@@ -92,6 +92,12 @@ else
                         }
                     </MudTabPanel>
                 }
+                @if (_datos.Reclamos.Count > 0)
+                {
+                    <MudTabPanel Text="@($"Estadías reclamadas · {_datos.Reclamos.Count}")">
+                        <ReclamosTabla Reclamos="_datos.Reclamos" />
+                    </MudTabPanel>
+                }
             </MudTabs>
         </section>
         <TotalesLiquidacion Datos="_datos" />
@@ -130,7 +136,7 @@ else
         Export.Exportar(new DatosLiquidacion
         {
             Viajes = _datos.Viajes, IncluyeInterno = _incluyeInterno, InternoCent = _datos.InternoCent,
-            PorcentajeIva = _iva, OC = _oc
+            PorcentajeIva = _iva, OC = _oc, Reclamos = _datos.Reclamos
         }, ruta);
         Archivos.AbrirArchivo(ruta);
     }
@@ -139,7 +145,8 @@ else
     {
         if (_datos is null) return;
         var ok = await Dialogos.ShowMessageBox($"Confirmar liquidación Nº {_proximoNumero}",
-            $"Se liquidan {_datos.Viajes.Count} viajes por {Dinero.Fmt(_datos.TotalCent)} con IVA. Los importes quedan congelados.",
+            $"Se liquidan {_datos.Viajes.Count} viajes" + (_datos.Reclamos.Count > 0 ? $" y {_datos.Reclamos.Count} estadías reclamadas" : "")
+            + $" por {Dinero.Fmt(_datos.TotalCent)} con IVA. Los importes quedan congelados.",
             yesText: "Confirmar", cancelText: "Volver");
         if (ok != true) return;
 

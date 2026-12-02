@@ -1,0 +1,97 @@
+@* Alta o corrección de un reclamo de estadía sobre un viaje ya liquidado. *@
+@inject ReclamosEstadiaService Reclamos
+
+<MudDialog>
+    <DialogContent>
+        <div class="stack" style="padding-top: 4px">
+            <div class="banner banner-ok"><MudIcon Icon="@Icons.Material.Outlined.ReceiptLong" />
+                <span>Carta Nº <strong>@Viaje.CartaPorte</strong> · <span class="patente">@Viaje.Isotanque</span> · @Viaje.Origen?.Nombre → @Viaje.Destino?.Nombre
+                    · viaje del @Viaje.FechaSalidaYPF.ToString("dd/MM/yyyy")@(Viaje.Liquidacion is { } l ? $", liquidado en la Nº {l.Numero}" : "").
+                    Se cobraron <strong>@Viaje.DiasEstadia @(Viaje.DiasEstadia == 1 ? "día" : "días")</strong> de estadía (@Dinero.FmtOGuion(Viaje.EstadiaCent)).</span></div>
+            @if (DiasYaReclamados > 0)
+            {
+                <div class="banner banner-warn"><MudIcon Icon="@Icons.Material.Outlined.WarningAmber" />
+                    <span>Este viaje ya tiene @DiasYaReclamados @(DiasYaReclamados == 1 ? "día reclamado" : "días reclamados") en otros reclamos.</span></div>
+            }
+
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="4">
+                    <MudNumericField T="int" @bind-Value="_dias" Label="Días que se reclaman" Variant="Variant.Outlined" Min="1" Immediate="true" AutoFocus="true" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudNumericField T="decimal" @bind-Value="_valorDia" Label="Valor por día" Variant="Variant.Outlined" Min="0" Format="N2" Culture="Dinero.Ar"
+                                     Adornment="Adornment.Start" AdornmentText="$" Immediate="true"
+                                     HelperText="@(_concepto is null ? "La tarifa del viaje no tiene estadía: cargalo a mano" : $"{NombreConcepto} de la tarifa del viaje")" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <div class="stack" style="gap: 2px; padding-top: 6px">
+                        <span class="muted small">Importe del reclamo (sin IVA)</span>
+                        <span class="num" style="font-size: 22px; font-weight: 800">@Dinero.Fmt(Importe)</span>
+                    </div>
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField T="string" @bind-Value="_motivo" Label="Motivo" Variant="Variant.Outlined"
+                                  Placeholder="Ej.: no se tomó la fecha real de devolución" />
+                </MudItem>
+            </MudGrid>
+            <span class="muted small">En la próxima liquidación sale como <strong>Estadía reclamada · isotanque @Viaje.Isotanque · @Viaje.Origen?.Nombre → @Viaje.Destino?.Nombre</strong>.</span>
+
+            @if (_error is not null)
+            {
+                <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_error</span></div>
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialogo.Cancel())">Cancelar</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_guardando" OnClick="Guardar">@(Reclamo is null ? "Reclamar" : "Guardar cambios")</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    [Parameter, EditorRequired] public Viaje Viaje { get; set; } = default!;
+    /// <summary>Reclamo a corregir (null = nuevo).</summary>
+    [Parameter] public ReclamoEstadia? Reclamo { get; set; }
+    [Parameter] public long ValorDiaSugeridoCent { get; set; }
+    [Parameter] public string? Concepto { get; set; }
+    [Parameter] public int DiasYaReclamados { get; set; }
+
+    private int _dias = 1;
+    private decimal _valorDia;
+    private string? _motivo, _concepto;
+    private string? _error;
+    private bool _guardando;
+
+    private long Importe => _dias * Dinero.DeDecimal(_valorDia);
+    private string NombreConcepto => _concepto == TiposConcepto.EstadiaDevolucion ? "Estadía devolución" : "Estadía CILE";
+
+    protected override void OnInitialized()
+    {
+        if (Reclamo is not null)
+        {
+            _dias = Reclamo.Dias;
+            _valorDia = Dinero.ADecimal(Reclamo.ValorDiaCent);
+            _motivo = Reclamo.Motivo;
+            _concepto = Reclamo.Concepto;
+        }
+        else { _valorDia = Dinero.ADecimal(ValorDiaSugeridoCent); _concepto = Concepto; }
+    }
+
+    private async Task Guardar()
+    {
+        _error = null;
+        _guardando = true;
+        try
+        {
+            await Reclamos.GuardarAsync(new ReclamoEstadia
+            {
+                Id = Reclamo?.Id ?? 0, ViajeId = Viaje.Id, Dias = _dias, ValorDiaCent = Dinero.DeDecimal(_valorDia),
+                Concepto = _concepto, Motivo = _motivo
+            });
+            Dialogo.Close(DialogResult.Ok(true));
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _guardando = false; }
+    }
+}

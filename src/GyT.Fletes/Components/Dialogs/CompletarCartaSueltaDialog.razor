@@ -1,0 +1,115 @@
+@* Volvió una carta suelta (viaje extraordinario): se completan tractor, semi y chofer y se crea el viaje, que pasa a Pendientes. *@
+@inject ViajesService Viajes
+@inject CartaPorteService Cartas
+@inject IsotanquesService Isotanques
+@inject MaestrosService Maestros
+
+<MudDialog>
+    <DialogContent>
+        <div class="stack" style="padding-top: 4px">
+            <div class="banner banner-ok"><MudIcon Icon="@Icons.Material.Outlined.Description" />
+                <span>Carta Nº <strong>@Carta.Numero</strong> · <span class="patente">@Carta.Isotanque</span> @(Carta.Lleno ? "lleno" : "vacío")
+                · @Carta.Origen?.Nombre → @Carta.Destino?.Nombre@(Carta.Motivo is { } m ? $" · {m}" : "")</span></div>
+
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="6">
+                    <FechaInput @bind-Fecha="_pedido" Label="Fecha de pedido"
+                                HelperText="Desde acá corre la estadía. Si no corresponde estadía, dejala igual a la del viaje" />
+                </MudItem>
+                <MudItem xs="12" sm="6"><FechaInput @bind-Fecha="_viaje" Label="Fecha del viaje (entrega)" HelperText="Define la tarifa" /></MudItem>
+                <MudItem xs="12" sm="4"><TractorInput @bind-Value="_v.Tractor" /></MudItem>
+                <MudItem xs="12" sm="4">
+                    <Combo TValue="int" @bind-Value="_v.SemiId" Label="Semi" Items="@(_semis.Select(s => new ComboItem<int>(s.Id, $"{s.Patente} · {s.Tipo}")))" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <Combo TValue="int?" @bind-Value="_v.ChoferId" Label="Chofer" Clearable="true" Items="@(_choferes.Select(c => new ComboItem<int?>(c.Id, c.Etiqueta)))" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudNumericField T="int?" @bind-Value="_v.Km" Label="Km" Variant="Variant.Outlined" Min="1"
+                                     HelperText="Solo si la ruta no está en el tarifario" />
+                </MudItem>
+                <MudItem xs="12" sm="8"><MudTextField T="string" @bind-Value="_v.Observaciones" Label="Observaciones" Variant="Variant.Outlined" /></MudItem>
+            </MudGrid>
+
+            @if (_puedeCiclo)
+            {
+                <div class="card pad">
+                    <MudSwitch T="bool" @bind-Value="_iniciarCiclo" Color="Color.Primary"
+                               Label="@($"Abrir el ciclo del isotanque en {Carta.Destino?.Nombre} (entra a YPF, sale vacío, devolución)")" />
+                    <div class="muted small">Va lleno a una planta: esta carta hace de carta de retiro, como si se hubiera sacado de Exologística,
+                        y el isotanque sigue en Isotanques. Si lo dejás apagado, queda como un viaje suelto.</div>
+                </div>
+            }
+            else if (_enCurso)
+            {
+                <div class="banner banner-warn"><MudIcon Icon="@Icons.Material.Outlined.Info" />
+                    <span>El isotanque ya tiene un ciclo abierto: este viaje queda suelto (no abre otro ciclo).</span></div>
+            }
+
+            @if (_error is not null)
+            {
+                <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_error</span></div>
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialogo.Cancel())">Cancelar</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_guardando" OnClick="Guardar">Cargar viaje</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    [Parameter, EditorRequired] public CartaSuelta Carta { get; set; } = default!;
+
+    private readonly Viaje _v = new();
+    private DateOnly? _pedido, _viaje;
+    private List<Semi> _semis = [];
+    private List<Chofer> _choferes = [];
+    private string? _error;
+    private bool _guardando;
+    private bool _puedeCiclo, _iniciarCiclo, _enCurso;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _semis = await Maestros.SemisAsync(soloActivos: true);
+        _choferes = await Maestros.ChoferesAsync(soloActivos: true);
+        _pedido = _viaje = Carta.Fecha;
+        _enCurso = await Isotanques.EnCursoAsync(Carta.Isotanque);
+        _puedeCiclo = _iniciarCiclo = Carta.Lleno && Carta.Destino?.EsPlantaDescarga == true && !_enCurso;
+        _v.Observaciones = Carta.Motivo is { } m ? $"Viaje extraordinario: {m}" : "Viaje extraordinario";
+    }
+
+    private async Task Guardar()
+    {
+        _error = null;
+        if (_pedido is null || _viaje is null) { _error = "Completá las dos fechas."; return; }
+        if (_v.SemiId == 0) { _error = "Elegí el semi que figura en la carta."; return; }
+        _v.CartaPorte = Carta.Numero;
+        _v.OrigenId = Carta.OrigenId;
+        _v.DestinoId = Carta.DestinoId;
+        _v.Isotanque = Carta.Isotanque;
+        _v.Denominacion = Carta.Producto;
+        _v.CileNro = Carta.Interno;
+        _v.FechaPedido = _pedido.Value;
+        _v.FechaSalidaYPF = _viaje.Value;
+        _guardando = true;
+        try
+        {
+            if (_iniciarCiclo)
+            {
+                var (_, idViaje) = await Isotanques.IngresoDirectoAsync(new DatosIngresoDirecto(
+                    Carta.Numero, Carta.OrigenId, Carta.DestinoId, Carta.Isotanque, Carta.Producto, Carta.Interno, Carta.Codigo,
+                    _pedido.Value, _viaje.Value, _v.SemiId, _v.Tractor, _v.ChoferId, SueltaId: Carta.Id,
+                    Observaciones: Carta.Motivo is { } mot ? $"Viaje extraordinario: {mot}" : null));
+                Dialogo.Close(DialogResult.Ok(idViaje));
+                return;
+            }
+            var id = await Viajes.CrearAsync(_v);
+            await Cartas.VincularViajeAsync(Carta.Id, id);
+            Dialogo.Close(DialogResult.Ok(id));
+        }
+        catch (Exception ex) { _error = Errores.Mensaje(ex); }
+        finally { _guardando = false; }
+    }
+}

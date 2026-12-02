@@ -42,8 +42,10 @@ public class TarifaSnapshot
 /// 4. Estadía: días = FechaSalidaYPF − FechaPedido.
 ///    · Retiro (Exologística → CILE/DAPSA): desde el pedido hasta que entra a YPF (lleno en la playa de G&T).
 ///      Solo semis de G&T, × "Estadía CILE".
-///    · Devolución: desde que sale vacío de YPF hasta la fecha de devolución.
-///      Solo semis de G&T, × "Estadía devolución".
+///    · Devolución: desde que sale vacío de YPF hasta la fecha de devolución, × "Estadía devolución".
+///      La define el semi con el que SALIÓ de YPF (IsotanqueCiclo.SemiSalidaId o, si no se indicó, el del retiro),
+///      no el que hace el viaje: salió en araña de YPF → sin estadía aunque se devuelva en un semi de G&T;
+///      salió en semi de G&T → cobra aunque se devuelva en una araña de YPF. Sin ciclo (viaje suelto): el semi de la carta.
 ///    Las arañas de YPF no cobran estadía por días: son de uso exclusivo para YPF y no le quitan cupo a G&T.
 /// 5. Estadía 14 hs: el isotanque sale vacío de YPF o DAPSA a las 14:01 o después. Va en la carta de retiro
 ///    (la que entró a YPF), cualquier semi. Nunca en las cartas de devolución.
@@ -59,10 +61,13 @@ public class CalculoViajeService(IDbContextFactory<FletesDbContext> dbf, AppSett
     public const string ListaNormal = "YPF";
     public const string ListaEventual = "GYT";
 
-    public void Calcular(Viaje v, Semi semi, Lugar origen, TarifaSnapshot t, IsotanqueCiclo? ciclo = null)
+    public void Calcular(Viaje v, Semi semi, Lugar origen, TarifaSnapshot t, IsotanqueCiclo? ciclo = null, bool? salioEnArana = null)
     {
         v.EsNormal = semi.EsAranaYPF;
-        v.TipoMovimiento = v.Rol == RolesViaje.Devolucion ? TiposMovimiento.Devolucion : origen.TipoMovimientoComoOrigen;
+        // Viajes del ciclo: el rol manda (un retiro desde una planta que también entrega, como LOGINTER, sigue siendo retiro).
+        v.TipoMovimiento = v.Rol == RolesViaje.Devolucion ? TiposMovimiento.Devolucion
+            : v.Rol == RolesViaje.Retiro ? TiposMovimiento.Cile
+            : origen.TipoMovimientoComoOrigen;
         v.FleteCent = v.FleteKmCent = v.EstadiaCent = v.Estadia14Cent = 0;
         v.DiasEstadia = 0;
         v.AplicaEstadia14 = false;
@@ -97,7 +102,10 @@ public class CalculoViajeService(IDbContextFactory<FletesDbContext> dbf, AppSett
 
         int dias = 0;
         string? conceptoDias = null;
-        if (v.EsNormal != true)   // las arañas de YPF son de uso exclusivo para YPF: nunca cobran estadía por días
+        // ¿El isotanque esperó en un semi de G&T? Retiro / abastecimiento: el semi de la carta. Devolución del ciclo: el semi con
+        // el que salió vacío de YPF (la estadía corre mientras espera la devolución), no el que hace el viaje de devolución.
+        var esperoEnSemiGyt = esDevolucion && v.Rol == RolesViaje.Devolucion && salioEnArana is { } enArana ? !enArana : v.EsNormal != true;
+        if (esperoEnSemiGyt)   // las arañas de YPF son de uso exclusivo para YPF: nunca cobran estadía por días
         {
             dias = Math.Max(0, v.FechaSalidaYPF.DayNumber - v.FechaPedido.DayNumber);
             conceptoDias = esDevolucion ? TiposConcepto.EstadiaDevolucion : TiposConcepto.EstadiaCile;
@@ -151,12 +159,37 @@ public class CalculoViajeService(IDbContextFactory<FletesDbContext> dbf, AppSett
             .Where(v => v.LiquidacionId == null).ToListAsync();
         var idsCiclo = viajes.Where(v => v.CicloId != null).Select(v => v.CicloId!.Value).Distinct().ToList();
         var ciclos = await db.Ciclos.AsNoTracking().Where(c => idsCiclo.Contains(c.Id)).ToDictionaryAsync(c => c.Id);
+        // Semi con el que salió vacío cada ciclo (puede venir de un retiro ya liquidado): define la estadía de la devolución.
+        var salioEnArana = await SalioEnAranaAsync(db, ciclos.Values);
         foreach (var v in viajes)
         {
-            Calcular(v, v.Semi!, v.Origen!, t, v.CicloId is { } cid ? ciclos.GetValueOrDefault(cid) : null);
+            var ciclo = v.CicloId is { } cid ? ciclos.GetValueOrDefault(cid) : null;
+            bool? enArana = ciclo is not null && salioEnArana.TryGetValue(ciclo.Id, out var a) ? a : null;
+            Calcular(v, v.Semi!, v.Origen!, t, ciclo, enArana);
             v.FechaModificacion = DateTime.Now;
         }
         await db.SaveChangesAsync();
         return viajes.Count;
+    }
+
+    /// <summary>Semi con el que salió vacío cada ciclo: el indicado en la salida o, si no, el del viaje de retiro (cicloId → semiId).</summary>
+    public static async Task<Dictionary<int, int?>> SemiDeSalidaAsync(FletesDbContext db, IEnumerable<IsotanqueCiclo> ciclos)
+    {
+        var lista = ciclos.ToList();
+        var idsRetiro = lista.Where(c => c.SemiSalidaId is null && c.ViajeRetiroId != null).Select(c => c.ViajeRetiroId!.Value).ToList();
+        var semiRetiro = idsRetiro.Count == 0 ? [] : (await db.Viajes.AsNoTracking().Where(v => idsRetiro.Contains(v.Id))
+            .Select(v => new { v.Id, v.SemiId }).ToListAsync()).ToDictionary(v => v.Id, v => v.SemiId);
+        return lista.ToDictionary(c => c.Id,
+            c => c.SemiSalidaId ?? (c.ViajeRetiroId is { } r && semiRetiro.TryGetValue(r, out var s) ? s : (int?)null));
+    }
+
+    /// <summary>¿Salió vacío de YPF en una araña de YPF? (cicloId → sí/no; los ciclos sin semi conocido no figuran).</summary>
+    public static async Task<Dictionary<int, bool>> SalioEnAranaAsync(FletesDbContext db, IEnumerable<IsotanqueCiclo> ciclos)
+    {
+        var semiDe = await SemiDeSalidaAsync(db, ciclos);
+        var ids = semiDe.Values.OfType<int>().Distinct().ToList();
+        var aranas = ids.Count == 0 ? [] : (await db.Semis.AsNoTracking().Where(x => ids.Contains(x.Id))
+            .Select(x => new { x.Id, x.EsAranaYPF }).ToListAsync()).ToDictionary(x => x.Id, x => x.EsAranaYPF);
+        return semiDe.Where(kv => kv.Value is { } id && aranas.ContainsKey(id)).ToDictionary(kv => kv.Key, kv => aranas[kv.Value!.Value]);
     }
 }

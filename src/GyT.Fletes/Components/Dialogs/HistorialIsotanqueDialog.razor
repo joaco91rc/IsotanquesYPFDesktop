@@ -1,37 +1,95 @@
 @inject IsotanquesService Isotanques
 
+@*
+    Historial de un isotanque: cada vez que pasó por G&T, con todos los pasos en una línea de tiempo
+    (pedido, retiro con su carta y equipo, playa, YPF, salida vacío, devolución pedida / programada / hecha).
+*@
 <MudDialog>
     <DialogContent>
         @if (_ciclos is null)
         {
             <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
         }
+        else if (_ciclos.Count == 0)
+        {
+            <div class="muted" style="padding: 24px 0; text-align: center">No hay movimientos de este isotanque.</div>
+        }
         else
         {
-            <MudTable T="IsotanqueCiclo" Items="_ciclos" Dense="true" Elevation="0" Class="tabla">
-                <HeaderContent>
-                    <MudTh>Pedido</MudTh><MudTh>Aditivo</MudTh><MudTh>Planta</MudTh><MudTh>Entró</MudTh><MudTh>Salió vacío</MudTh>
-                    <MudTh>Devuelto</MudTh><MudTh>Cartas de porte</MudTh><MudTh>Estado</MudTh>
-                </HeaderContent>
-                <RowTemplate>
-                    <MudTd Class="num">@context.FechaPedido.ToString("dd/MM/yy")</MudTd>
-                    <MudTd>@context.Aditivo?.Nombre</MudTd>
-                    <MudTd>@(context.Planta?.Nombre ?? "—")</MudTd>
-                    <MudTd Class="num">@(context.FechaIngresoPlanta?.ToString("dd/MM") ?? "—")</MudTd>
-                    <MudTd Class="num">@(context.FechaSalidaVacio is { } s ? $"{s:dd/MM} {context.HoraSalidaVacio:HH\\:mm}" : "—")</MudTd>
-                    <MudTd Class="num">@(context.FechaDevuelto is { } d ? $"{d:dd/MM} · {context.LugarDevolucion?.Nombre}" : "—")</MudTd>
-                    <MudTd Class="num">@string.Join(" / ", new[] { context.CartaPorteRetiro, context.CartaPorteDevolucion }.Where(x => x != null))</MudTd>
-                    <MudTd>@context.Estado</MudTd>
-                </RowTemplate>
-            </MudTable>
+            <div class="hist-ciclos">
+                @foreach (var h in _ciclos)
+                {
+                    var c = h.Ciclo;
+                    <div class="card pad hist-ciclo">
+                        <div class="hist-cabeza">
+                            <div>
+                                <b>Pedido del @c.FechaPedido.ToString("dd/MM/yyyy")</b>
+                                <span class="muted small"> · @c.Aditivo?.Nombre@(c.Interno is { } i ? $" · CILE {i}" : "")</span>
+                            </div>
+                            <span class="chip @(c.Estado == EstadosIsotanque.Devuelto ? "chip-ok" : "chip-eventual")">@c.Estado</span>
+                        </div>
+                        <ol class="hist-linea">
+                            @foreach (var p in h.Pasos)
+                            {
+                                <li class="@(p.Hecho ? "hist-hecho" : p.Fecha is not null ? "hist-previsto" : "hist-pendiente")">
+                                    <span class="hist-punto"><MudIcon Icon="@Icono(p.Paso)" Size="Size.Small" /></span>
+                                    <div class="hist-texto">
+                                        <div class="hist-titulo">
+                                            <b>@p.Titulo</b>
+                                            <span class="hist-fecha">@(p.Fecha?.ToString("ddd dd/MM/yyyy", Ar) ?? "—")</span>
+                                        </div>
+                                        @if (p.Detalle is not null) { <div class="muted small">@p.Detalle</div> }
+                                    </div>
+                                </li>
+                            }
+                        </ol>
+                    </div>
+                }
+            </div>
         }
     </DialogContent>
     <DialogActions><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => Dialogo.Cancel())">Cerrar</MudButton></DialogActions>
 </MudDialog>
 
+<style>
+    .hist-ciclos { display: flex; flex-direction: column; gap: 12px; }
+    .hist-cabeza { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .hist-linea { list-style: none; margin: 0; padding: 0; }
+    .hist-linea li { position: relative; display: flex; gap: 12px; padding-bottom: 12px; }
+    .hist-linea li:not(:last-child)::before {
+        content: ""; position: absolute; left: 13px; top: 28px; bottom: 0; width: 2px;
+        background: var(--mud-palette-lines-default);
+    }
+    .hist-linea li.hist-hecho:not(:last-child)::before { background: var(--mud-palette-primary); opacity: .45; }
+    .hist-punto {
+        flex: 0 0 auto; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+        background: var(--mud-palette-background-gray, rgba(0,0,0,.06)); color: var(--mud-palette-text-secondary);
+    }
+    .hist-hecho .hist-punto { background: var(--mud-palette-primary); color: #fff; }
+    .hist-previsto .hist-punto { border: 2px dashed var(--mud-palette-primary); color: var(--mud-palette-primary); background: transparent; }
+    .hist-pendiente { opacity: .5; }
+    .hist-texto { flex: 1; min-width: 0; padding-top: 3px; }
+    .hist-titulo { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .hist-fecha { font-variant-numeric: tabular-nums; color: var(--mud-palette-text-secondary); font-size: .85rem; }
+</style>
+
 @code {
+    private static readonly System.Globalization.CultureInfo Ar = System.Globalization.CultureInfo.GetCultureInfo("es-AR");
     [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
     [Parameter] public string Isotanque { get; set; } = "";
-    private List<IsotanqueCiclo>? _ciclos;
-    protected override async Task OnInitializedAsync() => _ciclos = await Isotanques.HistorialAsync(Isotanque);
+    private List<CicloHistorial>? _ciclos;
+
+    protected override async Task OnInitializedAsync() => _ciclos = await Isotanques.HistorialDetalleAsync(Isotanque);
+
+    private static string Icono(PasoHistorial p) => p switch
+    {
+        PasoHistorial.Pedido => Icons.Material.Outlined.Assignment,
+        PasoHistorial.Retiro => Icons.Material.Outlined.LocalShipping,
+        PasoHistorial.LlegoPlaya => Icons.Material.Outlined.Warehouse,
+        PasoHistorial.EntroPlanta => Icons.Material.Outlined.Factory,
+        PasoHistorial.SalioVacio => Icons.Material.Outlined.Logout,
+        PasoHistorial.DevolucionPedida => Icons.Material.Outlined.MarkEmailRead,
+        PasoHistorial.DevolucionProgramada => Icons.Material.Outlined.EventAvailable,
+        _ => Icons.Material.Outlined.AssignmentReturn
+    };
 }

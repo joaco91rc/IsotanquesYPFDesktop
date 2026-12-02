@@ -28,6 +28,10 @@ public class AppSettings
 
         if (string.IsNullOrWhiteSpace(s.CarpetaBackup)) s.CarpetaBackup = CarpetaBackupPorDefecto();
         s.CartaPorte ??= new();
+        s.CartaPorte.Fecha ??= new();
+        s.CartaPorte.Datos ??= new();
+        s.CartaPorte.Cuerpo ??= new();
+        s.CartaPorte.Pie ??= new();
         s.CargasPuerto ??= new();
         s.Save();
         return s;
@@ -59,7 +63,8 @@ public class ConfigCartaPorte
     public int NumeroDesde { get; set; } = 23701;
     public int NumeroHasta { get; set; } = 25700;
 
-    // Destinatario ("Señor/es")
+    // Destinatario ("Señor/es") de versiones anteriores: al arrancar pasa a ser la fábrica por defecto (Maestros › Fábricas).
+    // Ya no se edita desde acá; queda como respaldo si no hay ninguna fábrica cargada.
     public string Senores { get; set; } = "YPF S.A.";
     public string? Nombre { get; set; }
     public string? Domicilio { get; set; }
@@ -75,9 +80,83 @@ public class ConfigCartaPorte
     public string? LugarCargaDevolucion { get; set; } = "PLAYA G&T - CAMINO ALTERNATIVO ESQ. PERU, ENSENADA";
     public int Copias { get; set; } = 4;
 
-    // Calibración: cuánto correr todo (mm). Positivo = a la derecha / hacia abajo.
+    // Aviso para el chofer en la carta de retiro, según si el aditivo requiere calentamiento (Aditivos).
+    public string? LeyendaDescargaEnElDia { get; set; } = "ESTE ISOTANQUE DESCARGA EN EL DIA, PASAR PRIMERO POR LA BALANZA PARA PESARLO";
+    public string? LeyendaCalienta { get; set; } = "ESTE ISOTANQUE REQUIERE CALENTAMIENTO: NO DESCARGA EN EL DIA, DEJARLO CALENTANDO";
+
+    // Calibración (mm, positivo = a la derecha / hacia abajo). Primero se corre toda la hoja (lo que corre la impresora)
+    // y después cada sección por separado (lo que corre la imprenta en el preimpreso).
     public double CorrimientoXmm { get; set; }
     public double CorrimientoYmm { get; set; }
+    public Corrimiento Fecha { get; set; } = new();
+    public Corrimiento Datos { get; set; } = new();
+    public Corrimiento Cuerpo { get; set; } = new();
+    public Corrimiento Pie { get; set; } = new();
+
+    /// <summary>Corrimiento final de una sección: el de toda la hoja más el propio.</summary>
+    public (double X, double Y) Total(SeccionCarta s)
+    {
+        if (s == SeccionCarta.Hoja) return (CorrimientoXmm, CorrimientoYmm);
+        var p = Propio(s);
+        return (CorrimientoXmm + p.X, CorrimientoYmm + p.Y);
+    }
+
+    /// <summary>Solo el ajuste de la sección (sin el de toda la hoja).</summary>
+    public (double X, double Y) Propio(SeccionCarta s) => s switch
+    {
+        SeccionCarta.Hoja => (CorrimientoXmm, CorrimientoYmm),
+        _ => De(s) is { } c ? (c.X, c.Y) : (0, 0)
+    };
+
+    public void Mover(SeccionCarta s, double dx, double dy)
+    {
+        if (s == SeccionCarta.Hoja)
+        {
+            CorrimientoXmm = Math.Round(CorrimientoXmm + dx, 1);
+            CorrimientoYmm = Math.Round(CorrimientoYmm + dy, 1);
+        }
+        else if (De(s) is { } c)
+        {
+            c.X = Math.Round(c.X + dx, 1);
+            c.Y = Math.Round(c.Y + dy, 1);
+        }
+    }
+
+    public void Reiniciar(SeccionCarta s)
+    {
+        if (s == SeccionCarta.Hoja) { CorrimientoXmm = 0; CorrimientoYmm = 0; }
+        else if (De(s) is { } c) { c.X = 0; c.Y = 0; }
+    }
+
+    private Corrimiento? De(SeccionCarta s) => s switch
+    {
+        SeccionCarta.Fecha => Fecha,
+        SeccionCarta.Datos => Datos,
+        SeccionCarta.Cuerpo => Cuerpo,
+        SeccionCarta.Pie => Pie,
+        _ => null
+    };
+}
+
+/// <summary>Partes del remito que se calibran por separado.</summary>
+public enum SeccionCarta
+{
+    /// <summary>Toda la hoja junta.</summary>
+    Hoja,
+    /// <summary>Día, mes y año en el recuadro del número de remito.</summary>
+    Fecha,
+    /// <summary>Señor/es, domicilio, CUIT, condición de IVA y lugar de carga.</summary>
+    Datos,
+    /// <summary>Renglones de artículo, descripción y cantidad (el isotanque).</summary>
+    Cuerpo,
+    /// <summary>Datos del transportista, lugar de entrega y tipo de viaje.</summary>
+    Pie
+}
+
+public class Corrimiento
+{
+    public double X { get; set; }
+    public double Y { get; set; }
 }
 
 /// <summary>

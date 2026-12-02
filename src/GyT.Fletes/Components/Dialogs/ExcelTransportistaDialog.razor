@@ -1,0 +1,57 @@
+@* Excel para un transportista (Carvet, etc.) con sus viajes de la liquidación, sin precios: los completa administración. *@
+@inject LiquidacionService Liquidaciones
+@inject MaestrosService Maestros
+@inject ExportYpfService Export
+@inject IFileDialogService Archivos
+
+<MudDialog>
+    <DialogContent>
+        <div class="stack" style="padding-top: 4px">
+            <span class="muted small">Sale un Excel con los viajes que hizo el transportista en esta liquidación (su chofer, tractor o semi),
+                para que los controle. <strong>Precio y estadía van vacíos</strong>: los completa administración con su precio especial.</span>
+            <Combo TValue="string" Value="_transportista" ValueChanged="Elegir" Label="Transportista"
+                   Items="@(_transportistas.Select(t => new ComboItem<string>(t, t)))" />
+            @if (_viajes is not null)
+            {
+                <div class="banner @(_viajes.Count == 0 ? "banner-warn" : "banner-ok")"><MudIcon Icon="@Icons.Material.Outlined.LocalShipping" />
+                    <span>@(_viajes.Count == 0 ? "No hay viajes de ese transportista en esta liquidación." : $"{_viajes.Count} viajes de {_transportista} en la liquidación Nº {Liquidacion.Numero}.")</span></div>
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialogo.Cancel())">Cancelar</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
+                   Disabled="@(_viajes is not { Count: > 0 })" OnClick="Exportar">Exportar Excel</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
+    [Parameter, EditorRequired] public LiquidacionListado Liquidacion { get; set; } = default!;
+
+    private List<string> _transportistas = [];
+    private string? _transportista;
+    private List<Viaje>? _viajes;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _transportistas = (await Maestros.TransportistasAsync()).Select(t => t.Nombre).OrderBy(x => x).ToList();
+        await Elegir(_transportistas.FirstOrDefault(t => Texto.Clave(t) == "CARVET") ?? _transportistas.FirstOrDefault());
+    }
+
+    private async Task Elegir(string? t)
+    {
+        _transportista = t;
+        _viajes = t is null ? null : await Liquidaciones.ViajesDeTransportistaAsync(Liquidacion.Id, t);
+    }
+
+    private void Exportar()
+    {
+        if (_transportista is null || _viajes is null) return;
+        var ruta = Archivos.GuardarExcel($"Excel para {_transportista}", $"Viajes_{Texto.Clave(_transportista).Replace(" ", "_")}_liq{Liquidacion.Numero:000}.xlsx");
+        if (ruta is null) return;
+        Export.ExportarTransportista(_transportista, new Liquidacion { Numero = Liquidacion.Numero, FechaGeneracion = Liquidacion.Fecha }, _viajes, ruta);
+        Archivos.AbrirArchivo(ruta);
+        Dialogo.Close(DialogResult.Ok(true));
+    }
+}

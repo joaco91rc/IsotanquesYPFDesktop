@@ -152,10 +152,11 @@ public class TalonariosService(IDbContextFactory<FletesDbContext> dbf)
         await ResumenAsync();
     }
 
-    /// <summary>Números de remito ya usados: viajes (incluye los importados del Excel) y cartas de los isotanques.</summary>
+    /// <summary>Números de remito ya usados: viajes (incluye los importados del Excel), cartas de los isotanques y cartas sueltas.</summary>
     private static async Task<HashSet<int>> NumerosUsadosAsync(FletesDbContext db) =>
         (await db.Viajes.Select(v => v.CartaPorte).ToListAsync())
             .Concat(await db.Ciclos.Where(c => c.CartaPorteRetiro != null).Select(c => c.CartaPorteRetiro!).ToListAsync())
             .Concat(await db.Ciclos.Where(c => c.CartaPorteDevolucion != null).Select(c => c.CartaPorteDevolucion!).ToListAsync())
+            .Concat(await db.CartasSueltas.Select(c => c.Numero).ToListAsync())
             .Select(CartaPorteService.Numero).Where(n => n is not null).Select(n => n!.Value).ToHashSet();
 }

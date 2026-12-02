@@ -1,73 +1,137 @@
 @inject IsotanquesService Isotanques
+@inject MaestrosService Maestros
 @inject IJSRuntime JS
 @implements IDisposable
 
 <MudDialog>
     <DialogContent>
         <div class="stack" style="padding-top: 4px">
-            <span class="muted small">
-                Copiá la tabla del mail de YPF completa, con los encabezados, y pegala acá. Se usan solo
-                <strong>Fecha pedido, Código, Producto, Isotanque e Interno</strong>. El resto de las columnas (lote, remito, kilos, buque…) se ignoran.
-            </span>
-            @* El contenedor escucha el "pegar": si viene una tabla del mail, se lee el HTML y no el texto aplanado. *@
-            <div @ref="_zonaPegado">
+            @* El contenedor escucha el "pegar": si viene una tabla del mail, se lee el HTML y no el texto aplanado.
+               Queda siempre en el DOM (se oculta con CSS) para no perder el listener del JS. *@
+            <div @ref="_zonaPegado" style="@(_filas.Count > 0 ? "display: none" : null)">
+                <span class="muted small" style="display: block; margin-bottom: 10px">
+                    Copiá la tabla del mail de YPF completa, con los encabezados, y pegala acá. Se usan solo
+                    <strong>Fecha pedido, Código, Producto, Isotanque e Interno</strong>. El resto de las columnas (lote, remito, kilos, buque…) se ignoran.
+                    Después de pegar podés corregir cualquier dato antes de cargar.
+                </span>
                 <MudTextField T="string" Value="_texto" ValueChanged="Analizar" Label="Pegá acá la tabla del pedido" Variant="Variant.Outlined"
                               Lines="7" Immediate="true" AutoFocus="true" />
             </div>
 
-            @if (_sinEncabezado && _lineas.Count > 0)
+            @if (_filas.Count > 0)
             {
-                <div class="banner banner-warn"><MudIcon Icon="@Icons.Material.Outlined.Info" />
-                    <span>No vinieron los encabezados: interpreté las columnas @(_formato). Revisá la tabla de abajo.</span></div>
+                <div class="pedido-barra">
+                    <span class="muted small">
+                        Revisá y corregí lo que haga falta: cada celda se puede editar.
+                        @if (_sinEncabezado) { <text> No vinieron los encabezados: interpreté las columnas @(_formato).</text> }
+                    </span>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ContentPaste" OnClick="VolverAPegar">Volver a pegar</MudButton>
+                </div>
+
+                <div class="pedido-grilla">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width: 150px">Fecha pedido</th>
+                                <th style="width: 120px">Código</th>
+                                <th>Producto</th>
+                                <th style="width: 160px">Isotanque</th>
+                                <th style="width: 140px">CILE Nº (interno)</th>
+                                @if (_conCalienta) { <th style="width: 76px; text-align: center">Calienta</th> }
+                                <th style="width: 40px"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var f in _filas)
+                            {
+                                var problema = Problema(f);
+                                <tr @key="f" class="@(problema is not null ? "con-error" : EnCurso(f) ? "en-curso" : null)">
+                                    <td>
+                                        <MudDatePicker Editable="true" @bind-Date="f.Fecha" DateFormat="dd/MM/yyyy" Placeholder="@(_fechaPorDefecto?.ToString("dd/MM/yyyy"))"
+                                                       Variant="Variant.Text" Margin="Margin.Dense" Underline="false" Class="celda" />
+                                    </td>
+                                    <td><MudTextField @bind-Value="f.Codigo" Variant="Variant.Text" Margin="Margin.Dense" Underline="false" Class="celda mono" /></td>
+                                    <td>
+                                        <MudAutocomplete T="string" @bind-Value="f.Producto" SearchFunc="BuscarAditivo" CoerceValue="true" ResetValueOnEmptyText="false"
+                                                         MaxItems="12" Variant="Variant.Text" Margin="Margin.Dense" Underline="false" Class="celda" />
+                                        @if (EsAditivoNuevo(f))
+                                        {
+                                            <MudTooltip Text="No existe en Aditivos: se va a dar de alta. Si es un error de tipeo, elegí el correcto de la lista.">
+                                                <span class="chip chip-warn mini">Aditivo nuevo</span>
+                                            </MudTooltip>
+                                        }
+                                    </td>
+                                    <td>
+                                        <MudTextField T="string" Value="f.Isotanque" ValueChanged="@(v => f.Isotanque = IsotanquesService.Normalizar(v))"
+                                                      Variant="Variant.Text" Margin="Margin.Dense" Underline="false" Class="celda mono" />
+                                        @if (problema is not null) { <span class="chip chip-error mini">@problema</span> }
+                                        else if (EnCurso(f)) { <span class="chip chip-warn mini">Ya está en curso: se omite</span> }
+                                    </td>
+                                    <td>
+                                        <MudTextField T="string" Value="f.Interno" ValueChanged="@(v => f.Interno = Texto.Limpio(v)?.ToUpperInvariant())"
+                                                      Variant="Variant.Text" Margin="Margin.Dense" Underline="false" Class="celda mono" />
+                                    </td>
+                                    @if (_conCalienta)
+                                    {
+                                        <td style="text-align: center">
+                                            <MudCheckBox T="bool?" @bind-Value="f.Calienta" TriState="true" Size="Size.Small" Color="Color.Primary" Dense="true" />
+                                        </td>
+                                    }
+                                    <td>
+                                        <MudIconButton Icon="@Icons.Material.Outlined.DeleteOutline" Size="Size.Small" title="Quitar fila"
+                                                       OnClick="@(() => _filas.Remove(f))" />
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <div class="pedido-barra">
+                    <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.Add" OnClick="AgregarFila">Agregar isotanque</MudButton>
+                    @if (_filas.Any(f => f.Fecha is null))
+                    {
+                        <MudDatePicker Editable="true" @bind-Date="_fechaPorDefecto" Label="Fecha para las filas sin fecha" Variant="Variant.Outlined"
+                                       DateFormat="dd/MM/yyyy" Margin="Margin.Dense" Style="max-width: 240px" />
+                    }
+                </div>
             }
 
-            @if (_lineas.Count > 0)
-            {
-                <MudTable T="LineaPedido" Items="_lineas" Dense="true" Elevation="0" Class="tabla" FixedHeader="true" Height="34vh">
-                    <HeaderContent>
-                        <MudTh>Fecha pedido</MudTh><MudTh>Código</MudTh><MudTh>Producto</MudTh><MudTh>Isotanque</MudTh><MudTh>CILE Nº (interno)</MudTh>
-                        @if (_conCalienta) { <MudTh>Calienta</MudTh> }
-                    </HeaderContent>
-                    <RowTemplate>
-                        <MudTd Class="num">
-                            @if (context.FechaPedido is { } f) { @f.ToString("dd/MM/yyyy") }
-                            else { <span class="chip chip-warn">Sin fecha: @_fechaPorDefecto?.ToString("dd/MM/yyyy")</span> }
-                        </MudTd>
-                        <MudTd Class="num">@context.Codigo</MudTd>
-                        <MudTd>@context.Producto</MudTd>
-                        <MudTd><span class="patente">@context.Isotanque</span></MudTd>
-                        <MudTd><span style="font-family: var(--mono); font-size: 12.5px">@context.Interno</span></MudTd>
-                        @if (_conCalienta)
-                        {
-                            <MudTd>
-                                @if (context.Calienta == true) { <span class="chip chip-eventual">Sí</span> }
-                                else if (context.Calienta == false) { <span class="muted small">No</span> }
-                                else { <span class="muted small">—</span> }
-                            </MudTd>
-                        }
-                    </RowTemplate>
-                </MudTable>
-            }
-            @if (_lineas.Any(l => l.FechaPedido is null))
-            {
-                <MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_fechaPorDefecto" Label="Fecha de pedido para las filas sin fecha" Variant="Variant.Outlined"
-                               DateFormat="dd/MM/yyyy" Style="max-width: 300px" />
-            }
             @if (_noEntendidas.Count > 0)
             {
                 <div class="banner banner-warn"><MudIcon Icon="@Icons.Material.Outlined.WarningAmber" />
-                    <span>No entendí @_noEntendidas.Count fila(s): @string.Join(" · ", _noEntendidas.Take(3))</span></div>
+                    <span>No entendí @_noEntendidas.Count fila(s): @string.Join(" · ", _noEntendidas.Take(3)). Si falta alguna, agregala a mano.</span></div>
             }
             @if (_error is not null)
             {
                 <div class="banner banner-error"><MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" /><span>@_error</span></div>
             }
         </div>
+
+        <style>
+            .pedido-barra { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+            .pedido-grilla { max-height: 46vh; overflow: auto; border: 1px solid var(--mud-palette-lines-default); border-radius: 10px; }
+            .pedido-grilla table { width: 100%; border-collapse: collapse; }
+            .pedido-grilla th { position: sticky; top: 0; z-index: 1; background: var(--mud-palette-surface); text-align: left; font-size: 11.5px;
+                                font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--mud-palette-text-secondary);
+                                padding: 8px 8px; border-bottom: 1px solid var(--mud-palette-lines-default); }
+            .pedido-grilla td { padding: 2px 6px; border-bottom: 1px solid var(--mud-palette-lines-default); vertical-align: top; }
+            .pedido-grilla tr:last-child td { border-bottom: 0; }
+            .pedido-grilla tr.con-error td { background: color-mix(in srgb, var(--mud-palette-error) 7%, transparent); }
+            .pedido-grilla tr.en-curso td { opacity: .65; }
+            .pedido-grilla .celda { margin: 0; }
+            .pedido-grilla .celda .mud-input { border-radius: 6px; padding: 0 6px; transition: background .15s, box-shadow .15s; }
+            .pedido-grilla .celda .mud-input:hover { background: var(--mud-palette-action-default-hover); }
+            .pedido-grilla .celda .mud-input.mud-input-focused,
+            .pedido-grilla .celda .mud-input:focus-within { background: var(--mud-palette-surface); box-shadow: 0 0 0 1.5px var(--mud-palette-primary); }
+            .pedido-grilla .celda input { font-size: 13.5px; }
+            .pedido-grilla .celda.mono input { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; letter-spacing: .02em; }
+            .pedido-grilla .chip.mini { display: inline-block; font-size: 10.5px; padding: 1px 7px; margin: 0 0 4px 6px; }
+        </style>
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="@(() => Dialogo.Cancel())">Cancelar</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_lineas.Count == 0 || _guardando)" OnClick="Guardar">
-            Cargar @_lineas.Count isotanques
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(ACargar == 0 || _guardando)" OnClick="Guardar">
+            Cargar @ACargar isotanque@(ACargar == 1 ? "" : "s")
         </MudButton>
     </DialogActions>
 </MudDialog>
@@ -77,7 +141,23 @@
     private DateTime? _fechaPorDefecto = DateTime.Today;
     private string _texto = "";
     private List<LineaPedido> _lineas = [];
-    private bool _conCalienta => _lineas.Any(l => l.Calienta is not null);
+    private bool _conCalienta;
+
+    /// <summary>Fila editable de la grilla: lo que vino del mail, corregible antes de cargar.</summary>
+    private sealed class Fila
+    {
+        public DateTime? Fecha { get; set; }
+        public string? Codigo { get; set; }
+        public string? Producto { get; set; }
+        public string Isotanque { get; set; } = "";
+        public string? Interno { get; set; }
+        public bool? Calienta { get; set; }
+    }
+
+    private List<Fila> _filas = [];
+    private List<string> _aditivos = [];
+    private HashSet<string> _aditivosClave = [];
+    private HashSet<string> _enCurso = new(StringComparer.OrdinalIgnoreCase);
     private List<string> _noEntendidas = [];
     private bool _sinEncabezado;
     private string _formato = "";
@@ -91,6 +171,48 @@
 
     private ElementReference _zonaPegado;
     private DotNetObjectReference<PedidoSemanalDialog>? _ref;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _aditivos = (await Maestros.AditivosAsync()).Select(a => a.Nombre).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToList();
+        _aditivosClave = _aditivos.Select(Texto.Clave).ToHashSet();
+        _enCurso = (await Isotanques.ListarAsync(0)).Where(c => c.Estado != EstadosIsotanque.Devuelto)
+            .Select(c => IsotanquesService.Normalizar(c.Isotanque)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private Task<IEnumerable<string>> BuscarAditivo(string? texto, CancellationToken _)
+    {
+        var k = Texto.Clave(texto);
+        IEnumerable<string> r = k.Length == 0 ? _aditivos : _aditivos.Where(a => Texto.Clave(a).Contains(k));
+        return Task.FromResult(r);
+    }
+
+    private bool EsAditivoNuevo(Fila f) => Texto.Clave(f.Producto) is { Length: > 0 } k && !_aditivosClave.Contains(k);
+    private bool EnCurso(Fila f) => _enCurso.Contains(f.Isotanque);
+
+    /// <summary>Lo que impide cargar la fila (null = está bien). Los repetidos dentro del mismo pedido también cuentan.</summary>
+    private string? Problema(Fila f)
+    {
+        if (f.Isotanque.Length == 0) return "Falta el isotanque";
+        if (!PatronIsotanque.IsMatch(f.Isotanque)) return "Formato: ABCU 123456-7";
+        if (_filas.Count(x => x.Isotanque == f.Isotanque) > 1) return "Repetido en el pedido";
+        if (string.IsNullOrWhiteSpace(f.Producto)) return "Falta el producto";
+        return null;
+    }
+
+    /// <summary>Filas que se van a cargar: sin problemas y que no estén ya en curso (esas el servicio las omite).</summary>
+    private int ACargar => _filas.Count(f => Problema(f) is null && !EnCurso(f));
+
+    private void AgregarFila() => _filas.Add(new Fila { Fecha = _fechaPorDefecto });
+
+    private void VolverAPegar()
+    {
+        _texto = "";
+        _filas = [];
+        _lineas = [];
+        _noEntendidas = [];
+        _error = null;
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -227,7 +349,18 @@
             _lineas.Add(new LineaPedido(fecha, Celda(usar.Codigo), Texto.NombreLugar(Celda(usar.Producto)), iso, Celda(usar.Interno)?.ToUpperInvariant(),
                 LeerSiNo(Celda(usar.Calienta))));
         }
+
+        _conCalienta = _lineas.Any(l => l.Calienta is not null);
+        _filas = _lineas.Select(l => new Fila
+        {
+            Fecha = l.FechaPedido?.ToDateTime(TimeOnly.MinValue), Codigo = l.Codigo, Producto = ProductoConocido(l.Producto),
+            Isotanque = l.Isotanque, Interno = l.Interno, Calienta = l.Calienta
+        }).ToList();
     }
+
+    /// <summary>Si el producto del mail coincide con un aditivo cargado (sin importar mayúsculas ni acentos), se usa su nombre.</summary>
+    private string ProductoConocido(string producto) =>
+        _aditivos.FirstOrDefault(a => Texto.Clave(a) == Texto.Clave(producto)) ?? producto;
 
     private static List<string> Partir(string fila, bool tabs) =>
         (tabs ? fila.Split('\t') : fila.Contains(';') ? fila.Split(';') : System.Text.RegularExpressions.Regex.Split(fila.Trim(), @"\s{2,}"))
@@ -235,12 +368,16 @@
 
     private async Task Guardar()
     {
-        if (_lineas.Any(l => l.FechaPedido is null) && _fechaPorDefecto is null) { _error = "Elegí la fecha para las filas sin fecha."; return; }
-        if (_lineas.Any(l => string.IsNullOrWhiteSpace(l.Producto))) { _error = "Hay filas sin producto."; return; }
+        _error = null;
+        if (_filas.Any(f => f.Fecha is null) && _fechaPorDefecto is null) { _error = "Elegí la fecha para las filas sin fecha."; return; }
+        if (_filas.FirstOrDefault(f => Problema(f) is not null) is { } mal) { _error = $"Revisá {(mal.Isotanque.Length > 0 ? mal.Isotanque : "la fila marcada")}: {Problema(mal)}."; return; }
+        var lineas = _filas.Select(f => new LineaPedido(
+            f.Fecha is { } d ? DateOnly.FromDateTime(d) : null, Texto.Limpio(f.Codigo), Texto.NombreLugar(f.Producto), f.Isotanque,
+            Texto.Limpio(f.Interno)?.ToUpperInvariant(), _conCalienta ? f.Calienta : null)).ToList();
         _guardando = true;
         try
         {
-            var r = await Isotanques.CargarPedidoAsync(DateOnly.FromDateTime(_fechaPorDefecto ?? DateTime.Today), _lineas);
+            var r = await Isotanques.CargarPedidoAsync(DateOnly.FromDateTime(_fechaPorDefecto ?? DateTime.Today), lineas);
             Dialogo.Close(DialogResult.Ok(r));
         }
         catch (Exception ex) { _error = Errores.Mensaje(ex); }

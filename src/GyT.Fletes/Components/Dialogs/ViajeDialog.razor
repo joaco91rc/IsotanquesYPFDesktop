@@ -23,26 +23,54 @@
                 <div class="banner banner-ok" style="margin-bottom: 12px"><MudIcon Icon="@Icons.Material.Outlined.Sync" />
                     <span>Viaje de Isotanques (carta de @(_v.Rol == RolesViaje.Devolucion ? "devolución" : "retiro")): si corregís fechas, hora, carta o destino, también se corrige el isotanque.</span></div>
             }
+            @if (_v.Dividido)
+            {
+                <div class="banner banner-ok" style="margin-bottom: 12px"><MudIcon Icon="@Icons.Material.Outlined.CallSplit" />
+                    <span><b>Viaje dividido.</b> YPF liquida una sola ruta @NombreLugar(_v.OrigenId) → @NombreLugar(_v.DestinoId); los dos tramos de abajo son el registro operativo de los choferes.</span></div>
+            }
+
             <MudGrid Spacing="2">
                 <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_v.CartaPorte" Label="Carta de porte" Variant="Variant.Outlined" Required="true" ReadOnly="_soloLectura" /></MudItem>
                 <MudItem xs="12" sm="4"><MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_pedido" Label="@EtiquetaPedido" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" ReadOnly="_soloLectura" /></MudItem>
                 <MudItem xs="12" sm="4"><MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_salida" Label="@EtiquetaCarga" HelperText="Define la tarifa" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" ReadOnly="_soloLectura" /></MudItem>
-                <MudItem xs="12" sm="4"><HoraInput @bind-Time="_hora" Label="@EtiquetaHora" HelperText="@AyudaHora"
-                                                          ReadOnly="@(_soloLectura || _v.Rol == RolesViaje.Devolucion)" /></MudItem>
-                <MudItem xs="12" sm="4">
-                    <Combo TValue="int" @bind-Value="_v.SemiId" Label="Semi" ReadOnly="_soloLectura" Items="@(_semis.Select(s => new ComboItem<int>(s.Id, $"{s.Patente} · {s.Tipo}")))" />
-                </MudItem>
-                <MudItem xs="12" sm="4"><MudNumericField T="int?" @bind-Value="_v.Km" Label="Km" HelperText="Solo si la ruta no tiene tarifa" Variant="Variant.Outlined" Min="0" ReadOnly="_soloLectura" /></MudItem>
-                <MudItem xs="12" sm="6">
-                    <Combo TValue="int" @bind-Value="_v.OrigenId" Label="Origen" ReadOnly="_soloLectura" Items="@(_lugares.Select(l => new ComboItem<int>(l.Id, l.Nombre)))" />
-                </MudItem>
-                <MudItem xs="12" sm="6">
-                    <Combo TValue="int" @bind-Value="_v.DestinoId" Label="Destino" ReadOnly="_soloLectura" Items="@(_lugares.Select(l => new ComboItem<int>(l.Id, l.Nombre)))" />
-                </MudItem>
-                <MudItem xs="12" sm="4">
-                    <Combo TValue="int?" @bind-Value="_v.ChoferId" Label="Chofer" ReadOnly="_soloLectura" Clearable="true" Items="@(_choferes.Select(c => new ComboItem<int?>(c.Id, c.Etiqueta)))" />
-                </MudItem>
-                <MudItem xs="12" sm="4">@if (_soloLectura) { <MudTextField T="string" Value="_v.Tractor" Label="Tractor" Variant="Variant.Outlined" ReadOnly="true" /> } else { <TractorInput @bind-Value="_v.Tractor" /> }</MudItem>
+                <MudItem xs="12" sm="4"><HoraInput @bind-Time="_hora" Label="@EtiquetaHora" HelperText="@AyudaHora" ReadOnly="@(_soloLectura || _v.Rol == RolesViaje.Devolucion)" /></MudItem>
+                <MudItem xs="12" sm="4"><MudNumericField T="int?" @bind-Value="_v.Km" Label="Km comerciales" HelperText="Solo si la ruta YPF no tiene tarifa" Variant="Variant.Outlined" Min="0" ReadOnly="_soloLectura" /></MudItem>
+                <MudItem xs="12" sm="6"><Combo TValue="int" @bind-Value="_v.OrigenId" Label="Origen comercial" ReadOnly="@(_soloLectura || _v.Dividido)" Items="@(_lugares.Select(l => new ComboItem<int>(l.Id, l.Nombre)))" /></MudItem>
+                <MudItem xs="12" sm="6"><Combo TValue="int" @bind-Value="_v.DestinoId" Label="Destino comercial" ReadOnly="@(_soloLectura || _v.Dividido)" Items="@(_lugares.Select(l => new ComboItem<int>(l.Id, l.Nombre)))" /></MudItem>
+            </MudGrid>
+
+            @if (_v.Dividido && _t1 is not null && _t2 is not null)
+            {
+                <div class="card pad" style="margin-top: 14px">
+                    <MudText Typo="Typo.subtitle2">Tramo 1 · @NombreLugar(_t1.OrigenId) → @NombreLugar(_t1.DestinoId)</MudText>
+                    <MudGrid Spacing="2" Style="margin-top: 2px">
+                        <MudItem xs="12" sm="4">@if (_soloLectura) { <MudTextField T="string" Value="@_t1.Tractor" Label="Tractor" Variant="Variant.Outlined" ReadOnly="true" /> } else { <TractorInput @bind-Value="_t1.Tractor" /> }</MudItem>
+                        <MudItem xs="12" sm="4"><Combo TValue="int" @bind-Value="_t1.SemiId" Label="Semi" ReadOnly="_soloLectura" Items="@(_semis.Select(s => new ComboItem<int>(s.Id, $"{s.Patente} · {s.Tipo}")))" /></MudItem>
+                        <MudItem xs="12" sm="4"><Combo TValue="int?" @bind-Value="_t1.ChoferId" Label="Chofer" ReadOnly="_soloLectura" Clearable="true" Items="@(_choferes.Select(c => new ComboItem<int?>(c.Id, c.Etiqueta)))" /></MudItem>
+                        <MudItem xs="12" sm="6"><Combo TValue="int" Value="_t1.DestinoId" ValueChanged="CambioPuntoDivision" Label="Punto de cambio" ReadOnly="_soloLectura" Items="@(LugaresPunto.Select(l => new ComboItem<int>(l.Id, l.Nombre)))" /></MudItem>
+                        <MudItem xs="12" sm="6"><MudNumericField T="int?" @bind-Value="_t1.Km" Label="Km tramo 1" Variant="Variant.Outlined" Min="1" ReadOnly="_soloLectura" /></MudItem>
+                    </MudGrid>
+                </div>
+                <div class="card pad" style="margin-top: 10px">
+                    <MudText Typo="Typo.subtitle2">Tramo 2 · @NombreLugar(_t2.OrigenId) → @NombreLugar(_t2.DestinoId)</MudText>
+                    <MudGrid Spacing="2" Style="margin-top: 2px">
+                        <MudItem xs="12" sm="4">@if (_soloLectura) { <MudTextField T="string" Value="@_t2.Tractor" Label="Tractor" Variant="Variant.Outlined" ReadOnly="true" /> } else { <TractorInput @bind-Value="_t2.Tractor" /> }</MudItem>
+                        <MudItem xs="12" sm="4"><Combo TValue="int" @bind-Value="_t2.SemiId" Label="Semi" ReadOnly="_soloLectura" Items="@(_semis.Select(s => new ComboItem<int>(s.Id, $"{s.Patente} · {s.Tipo}")))" /></MudItem>
+                        <MudItem xs="12" sm="4"><Combo TValue="int?" @bind-Value="_t2.ChoferId" Label="Chofer" ReadOnly="_soloLectura" Clearable="true" Items="@(_choferes.Select(c => new ComboItem<int?>(c.Id, c.Etiqueta)))" /></MudItem>
+                        <MudItem xs="12" sm="6"><MudNumericField T="int?" @bind-Value="_t2.Km" Label="Km tramo 2" Variant="Variant.Outlined" Min="1" ReadOnly="_soloLectura" /></MudItem>
+                    </MudGrid>
+                </div>
+            }
+            else
+            {
+                <MudGrid Spacing="2" Style="margin-top: 2px">
+                    <MudItem xs="12" sm="4">@if (_soloLectura) { <MudTextField T="string" Value="@_v.Tractor" Label="Tractor" Variant="Variant.Outlined" ReadOnly="true" /> } else { <TractorInput @bind-Value="_v.Tractor" /> }</MudItem>
+                    <MudItem xs="12" sm="4"><Combo TValue="int" @bind-Value="_v.SemiId" Label="Semi" ReadOnly="_soloLectura" Items="@(_semis.Select(s => new ComboItem<int>(s.Id, $"{s.Patente} · {s.Tipo}")))" /></MudItem>
+                    <MudItem xs="12" sm="4"><Combo TValue="int?" @bind-Value="_v.ChoferId" Label="Chofer" ReadOnly="_soloLectura" Clearable="true" Items="@(_choferes.Select(c => new ComboItem<int?>(c.Id, c.Etiqueta)))" /></MudItem>
+                </MudGrid>
+            }
+
+            <MudGrid Spacing="2" Style="margin-top: 2px">
                 <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_v.Isotanque" Label="Isotanque" Variant="Variant.Outlined" ReadOnly="_soloLectura" /></MudItem>
                 <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_v.Denominacion" Label="Denominación" Variant="Variant.Outlined" ReadOnly="_soloLectura" /></MudItem>
                 <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_v.CileNro" Label="CILE Nº" Variant="Variant.Outlined" ReadOnly="_soloLectura" /></MudItem>
@@ -81,6 +109,7 @@
     [Parameter] public int ViajeId { get; set; }
 
     private Viaje? _v;
+    private ViajeTramo? _t1, _t2;
     private List<Semi> _semis = [];
     private List<Lugar> _lugares = [];
     private List<Chofer> _choferes = [];
@@ -89,27 +118,12 @@
     private string? _error;
     private bool _guardando;
     private bool _soloLectura => _v?.LiquidacionId is not null;
+    private IEnumerable<Lugar> LugaresPunto => _v is null ? Enumerable.Empty<Lugar>() : _lugares.Where(l => l.Id != _v.OrigenId && l.Id != _v.DestinoId);
 
-    // En los viajes de Isotanques cada fecha tiene un significado propio: se muestra con su nombre real.
-    private string EtiquetaPedido => _v?.Rol switch
-    {
-        RolesViaje.Retiro => "Pedido de YPF",
-        RolesViaje.Devolucion => "Salió vacío de YPF",
-        _ => "Fecha pedido"
-    };
-    private string EtiquetaCarga => _v?.Rol switch
-    {
-        RolesViaje.Retiro => "Entrada a YPF (fecha de carga)",
-        RolesViaje.Devolucion => "Fecha de devolución",
-        _ => "Salida YPF"
-    };
+    private string EtiquetaPedido => _v?.Rol switch { RolesViaje.Retiro => "Pedido de YPF", RolesViaje.Devolucion => "Salió vacío de YPF", _ => "Fecha pedido" };
+    private string EtiquetaCarga => _v?.Rol switch { RolesViaje.Retiro => "Entrada a YPF (fecha de carga)", RolesViaje.Devolucion => "Fecha de devolución", _ => "Salida YPF" };
     private string EtiquetaHora => _v?.Rol == RolesViaje.Retiro ? "Hora salida vacío de YPF" : "Hora de salida";
-    private string? AyudaHora => _v?.Rol switch
-    {
-        RolesViaje.Retiro => "Desde las 14:01 suma estadía de 14 hs",
-        RolesViaje.Devolucion => "No aplica en devoluciones",
-        _ => null
-    };
+    private string? AyudaHora => _v?.Rol switch { RolesViaje.Retiro => "Desde las 14:01 suma estadía de 14 hs", RolesViaje.Devolucion => "No aplica en devoluciones", _ => null };
 
     protected override async Task OnInitializedAsync()
     {
@@ -118,10 +132,15 @@
         _lugares = await Maestros.LugaresAsync();
         _choferes = await Maestros.ChoferesAsync();
         if (_v is null) return;
+        var tramos = _v.Tramos.OrderBy(t => t.Orden).ToList();
+        if (tramos.Count == 2) { _t1 = tramos[0]; _t2 = tramos[1]; }
         _pedido = _v.FechaPedido.ToDateTime(TimeOnly.MinValue);
         _salida = _v.FechaSalidaYPF.ToDateTime(TimeOnly.MinValue);
         _hora = _v.HoraSalida?.ToTimeSpan();
     }
+
+    private string NombreLugar(int id) => _lugares.FirstOrDefault(l => l.Id == id)?.Nombre ?? "—";
+    private void CambioPuntoDivision(int id) { if (_t1 is null || _t2 is null) return; _t1.DestinoId = id; _t2.OrigenId = id; }
 
     private async Task Guardar()
     {
@@ -135,7 +154,16 @@
         _guardando = true;
         try
         {
-            await Viajes.GuardarAsync(_v);
+            IReadOnlyList<DatosTramoViaje>? tramos = null;
+            if (_t1 is not null && _t2 is not null)
+            {
+                tramos =
+                [
+                    new(1, _v.OrigenId, _t1.DestinoId, _t1.Tractor, _t1.SemiId, _t1.ChoferId, _t1.Km),
+                    new(2, _t2.OrigenId, _v.DestinoId, _t2.Tractor, _t2.SemiId, _t2.ChoferId, _t2.Km)
+                ];
+            }
+            await Viajes.GuardarAsync(_v, tramos);
             Dialogo.Close(DialogResult.Ok("guardado"));
         }
         catch (Exception ex) { _error = Errores.Mensaje(ex); }
@@ -144,15 +172,9 @@
 
     private async Task Eliminar()
     {
-        var ok = await Dialogos.ShowMessageBox("Eliminar viaje",
-            $"Se elimina la carta de porte {_v?.CartaPorte}. Si la volvés a importar, entra de nuevo.",
-            yesText: "Eliminar", cancelText: "Cancelar");
+        var ok = await Dialogos.ShowMessageBox("Eliminar viaje", $"Se elimina la carta de porte {_v?.CartaPorte}. Si la volvés a importar, entra de nuevo.", yesText: "Eliminar", cancelText: "Cancelar");
         if (ok != true) return;
-        try
-        {
-            await Viajes.EliminarAsync(ViajeId);
-            Dialogo.Close(DialogResult.Ok("eliminado"));
-        }
+        try { await Viajes.EliminarAsync(ViajeId); Dialogo.Close(DialogResult.Ok("eliminado")); }
         catch (Exception ex) { _error = Errores.Mensaje(ex); }
     }
 }

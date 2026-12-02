@@ -30,10 +30,10 @@
                                          HelperText="El del primer remito en blanco del talonario" />
                     </MudItem>
                     <MudItem xs="12" sm="6">
-                        <MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_fecha" Label="@(Retiro ? "Fecha de retiro" : "Fecha de devolución (la que informó YPF)")" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" />
+                        <MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_fecha" Label="@(Retiro ? "Fecha de retiro" : "Fecha de devolución (la que informó el lavadero)")" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" />
                     </MudItem>
                     <MudItem xs="12" sm="6">
-                        <Combo TValue="int?" @bind-Value="_lugarId" Label="@(Retiro ? "Retira en" : "Lugar de devolución")" Items="@(_lugares.Where(l => !l.EsPlantaDescarga).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
+                        <Combo TValue="int?" @bind-Value="_lugarId" Label="@(Retiro ? "Retira en" : "Lugar de devolución")" Items="@(LugaresCombo.RetiroODevolucion(_lugares))" />
                     </MudItem>
                     @if (Retiro)
                     {
@@ -65,7 +65,7 @@
                     {
                         <strong>El talonario se termina en el medio: las últimas siguen en el próximo talonario.</strong>
                     }
-                    Revisá que coincidan con los remitos del talonario antes de imprimir. Semi, camión y chofer los completa tráfico.
+                    Revisá que coincidan con los remitos del talonario antes de imprimir. Tractor, semi y chofer los completa tráfico.
                 </span>
                 <SelectorModoCarta @bind-Modo="_modo" Plural="true" />
             }

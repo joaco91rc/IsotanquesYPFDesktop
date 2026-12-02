@@ -16,7 +16,7 @@
                 {
                     <Combo TValue="string" Value="@(campo.Prop.GetValue(Item) as string)"
                            ValueChanged="@(v => campo.Prop.SetValue(Item, v))"
-                           Label="@campo.Meta.Etiqueta" HelperText="@campo.Meta.Ayuda"
+                           Label="@campo.Meta.Etiqueta" HelperText="@campo.Meta.Ayuda" Clearable="@(!campo.Meta.Requerido)"
                            Items="@(campo.Opciones.Select(o => new ComboItem<string>(o, o)))" />
                 }
                 else

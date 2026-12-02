@@ -40,8 +40,13 @@
                     }
                 </RowTemplate>
             </MudTable>
+            @if (_datos.Reclamos.Count > 0)
+            {
+                <h3 style="margin: 16px 0 6px; font-size: 14px; font-weight: 800">Estadías reclamadas · @_datos.Reclamos.Count · @Dinero.Fmt(_datos.ReclamosCent)</h3>
+                <ReclamosTabla Reclamos="_datos.Reclamos" />
+            }
             <div class="line strong" style="margin-top: 14px">
-                <span>@_datos.Viajes.Count viajes · total con IVA</span><span class="num">@Dinero.Fmt(_datos.TotalCent)</span>
+                <span>@_datos.Viajes.Count viajes@(_datos.Reclamos.Count > 0 ? $" + {_datos.Reclamos.Count} estadías reclamadas" : "") · total con IVA</span><span class="num">@Dinero.Fmt(_datos.TotalCent)</span>
             </div>
         }
     </DialogContent>

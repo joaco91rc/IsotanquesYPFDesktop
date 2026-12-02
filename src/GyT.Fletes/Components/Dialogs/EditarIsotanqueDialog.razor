@@ -41,7 +41,7 @@
                         </MudItem>
                         <MudItem xs="12" sm="4">
                             <Combo TValue="int?" @bind-Value="_c.LugarRetiroId" Label="Retira en" ReadOnly="_retiroLiquidado"
-                                   Items="@(_lugares.Where(l => !l.EsPlantaDescarga).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
+                                   Items="@(LugaresCombo.RetiroODevolucion(_lugares))" />
                         </MudItem>
                         @if (_c.FechaLlegadaPlaya is not null)
                         {
@@ -57,6 +57,11 @@
                             <MudItem xs="12" sm="4">
                                 <HoraInput Time="@_c.HoraSalidaVacio?.ToTimeSpan()" TimeChanged="@(t => _c.HoraSalidaVacio = t is { } x ? TimeOnly.FromTimeSpan(x) : null)"
                                            Label="Hora salida vacío" HelperText="Desde las 14:01 suma estadía de 14 hs" ReadOnly="_retiroLiquidado" Clearable="false" />
+                            </MudItem>
+                            <MudItem xs="12" sm="4">
+                                <Combo TValue="int?" @bind-Value="_c.SemiSalidaId" Label="Salió en el semi" Clearable="true" ReadOnly="_devolucionLiquidada"
+                                       HelperText="@(_c.SemiSalidaId is null ? "Vacío = el del retiro. Define la estadía de la devolución" : "Define la estadía de la devolución")"
+                                       Items="@(_semis.Select(s => new ComboItem<int?>(s.Id, $"{s.Patente} · {s.Tipo}")))" />
                             </MudItem>
                         }
                     </MudGrid>
@@ -79,7 +84,7 @@
                             <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="_c.CartaPorteDevolucion" Label="Nº carta de devolución" Variant="Variant.Outlined" ReadOnly="_devolucionLiquidada" /></MudItem>
                             <MudItem xs="12" sm="4">
                                 <Combo TValue="int?" @bind-Value="_c.LugarDevolucionId" Label="Lugar de devolución" ReadOnly="_devolucionLiquidada"
-                                       Items="@(_lugares.Where(l => !l.EsPlantaDescarga).Select(l => new ComboItem<int?>(l.Id, l.Nombre)))" />
+                                       Items="@(LugaresCombo.RetiroODevolucion(_lugares))" />
                             </MudItem>
                             <MudItem xs="12" sm="4"><FechaInput @bind-Fecha="_c.FechaDevolucionProgramada" Label="Fecha de devolución (programada)" ReadOnly="_devolucionLiquidada" /></MudItem>
                         }
@@ -122,6 +127,7 @@
     private IsotanqueCiclo? _c;
     private List<Aditivo> _aditivos = [];
     private List<Lugar> _lugares = [];
+    private List<Semi> _semis = [];
     private bool _retiroLiquidado, _devolucionLiquidada, _guardando;
     private string? _error;
 
@@ -136,10 +142,12 @@
     {
         _aditivos = await Maestros.AditivosAsync();
         _lugares = await Maestros.LugaresAsync();
+        _semis = await Maestros.SemisAsync();
         if (Ciclo.ViajeRetiroId is { } r) _retiroLiquidado = (await Viajes.ObtenerAsync(r))?.LiquidacionId is not null;
         if (Ciclo.ViajeDevolucionId is { } d) _devolucionLiquidada = (await Viajes.ObtenerAsync(d))?.LiquidacionId is not null;
         _c = AbmCampo.Clonar(Ciclo);
     }
+
 
     private async Task Fotos()
     {

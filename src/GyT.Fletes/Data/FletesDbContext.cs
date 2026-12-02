@@ -16,7 +16,10 @@ public class FletesDbContext(DbContextOptions<FletesDbContext> options) : DbCont
     public DbSet<Transportista> Transportistas => Set<Transportista>();
     public DbSet<Talonario> Talonarios => Set<Talonario>();
     public DbSet<CargaPuerto> CargasPuerto => Set<CargaPuerto>();
+    public DbSet<CartaSuelta> CartasSueltas => Set<CartaSuelta>();
+    public DbSet<ReclamoEstadia> ReclamosEstadia => Set<ReclamoEstadia>();
     public DbSet<Aditivo> Aditivos => Set<Aditivo>();
+    public DbSet<DestinoIsotanque> DestinosIsotanque => Set<DestinoIsotanque>();
     public DbSet<IsotanqueCiclo> Ciclos => Set<IsotanqueCiclo>();
     public DbSet<TarifaLista> TarifaListas => Set<TarifaLista>();
     public DbSet<Importacion> Importaciones => Set<Importacion>();
@@ -25,6 +28,7 @@ public class FletesDbContext(DbContextOptions<FletesDbContext> options) : DbCont
     public DbSet<TarifaConcepto> TarifaConceptos => Set<TarifaConcepto>();
     public DbSet<Liquidacion> Liquidaciones => Set<Liquidacion>();
     public DbSet<Viaje> Viajes => Set<Viaje>();
+    public DbSet<ViajeTramo> ViajeTramos => Set<ViajeTramo>();
     public DbSet<Usuario> Usuarios => Set<Usuario>();
 
     protected override void OnModelCreating(ModelBuilder mb)
@@ -49,13 +53,32 @@ public class FletesDbContext(DbContextOptions<FletesDbContext> options) : DbCont
             e.HasOne(x => x.Origen).WithMany().HasForeignKey(x => x.OrigenId).OnDelete(DeleteBehavior.Restrict);
             e.Ignore(x => x.Identificador);
         });
+        mb.Entity<CartaSuelta>(e =>
+        {
+            e.ToTable("CartaSuelta");
+            e.HasIndex(x => x.Numero).IsUnique();
+            e.HasOne(x => x.Origen).WithMany().HasForeignKey(x => x.OrigenId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Destino).WithMany().HasForeignKey(x => x.DestinoId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<CargaPuerto>().WithMany().HasForeignKey(x => x.CargaPuertoId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne<Viaje>().WithMany().HasForeignKey(x => x.ViajeId).OnDelete(DeleteBehavior.SetNull);
+        });
+        mb.Entity<ReclamoEstadia>(e =>
+        {
+            e.ToTable("ReclamoEstadia");
+            e.HasOne(x => x.Viaje).WithMany().HasForeignKey(x => x.ViajeId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Liquidacion).WithMany().HasForeignKey(x => x.LiquidacionId).OnDelete(DeleteBehavior.Restrict);
+            e.Ignore(x => x.Descripcion);
+        });
         mb.Entity<Aditivo>().ToTable("Aditivo");
+        mb.Entity<DestinoIsotanque>().ToTable("DestinoIsotanque");
         mb.Entity<IsotanqueCiclo>(e =>
         {
             e.ToTable("IsotanqueCiclo");
             e.HasOne(x => x.Aditivo).WithMany().HasForeignKey(x => x.AditivoId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.Planta).WithMany().HasForeignKey(x => x.PlantaId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.LugarDevolucion).WithMany().HasForeignKey(x => x.LugarDevolucionId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.SemiSalida).WithMany().HasForeignKey(x => x.SemiSalidaId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<IsotanqueCiclo>().WithMany().HasForeignKey(x => x.CicloOrigenId).OnDelete(DeleteBehavior.Restrict);
             e.Ignore(x => x.FechaEstadoActual);
         });
         mb.Entity<TarifaLista>().ToTable("TarifaLista");
@@ -88,10 +111,23 @@ public class FletesDbContext(DbContextOptions<FletesDbContext> options) : DbCont
             e.HasOne(x => x.Liquidacion).WithMany().HasForeignKey(x => x.LiquidacionId).OnDelete(DeleteBehavior.Restrict);
             e.Ignore(x => x.TotalCalculadoCent);
             e.Ignore(x => x.Pendiente);
+            e.Ignore(x => x.Dividido);
             e.Ignore(x => x.Ruta);
             e.Ignore(x => x.Descripcion);
             e.Ignore(x => x.EsAbastecimiento);
             e.Ignore(x => x.Categoria);
+        });
+
+        mb.Entity<ViajeTramo>(e =>
+        {
+            e.ToTable("ViajeTramo");
+            e.HasIndex(x => new { x.ViajeId, x.Orden }).IsUnique();
+            e.HasOne(x => x.Viaje).WithMany(x => x.Tramos).HasForeignKey(x => x.ViajeId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Origen).WithMany().HasForeignKey(x => x.OrigenId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Destino).WithMany().HasForeignKey(x => x.DestinoId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Semi).WithMany().HasForeignKey(x => x.SemiId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Chofer>().WithMany().HasForeignKey(x => x.ChoferId).OnDelete(DeleteBehavior.Restrict);
+            e.Ignore(x => x.Ruta);
         });
     }
 }

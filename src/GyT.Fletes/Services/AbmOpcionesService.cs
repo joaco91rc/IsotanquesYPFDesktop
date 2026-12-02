@@ -16,6 +16,7 @@ public class AbmOpcionesService(MaestrosService maestros)
         {
             FuentesAbm.Transportistas => [TiposChofer.Propio, .. transportistas],
             FuentesAbm.TiposSemi => [TiposSemi.AranaYpf, TiposChofer.Propio, .. transportistas],
+            FuentesAbm.Lugares => (await maestros.LugaresAsync(soloActivos: true)).Select(l => l.Nombre).ToArray(),
             _ => throw new ArgumentException($"Fuente de opciones desconocida: {fuente}")
         };
     }

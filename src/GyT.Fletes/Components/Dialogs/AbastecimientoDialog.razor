@@ -1,6 +1,8 @@
 @inject ViajesService Viajes
 @inject MaestrosService Maestros
 @inject CargasPuertoService Cargas
+@inject IsotanquesService Isotanques
+@inject CartaPorteService Cartas
 @inject AppSettings Settings
 
 <MudDialog>
@@ -8,22 +10,68 @@
         @if (Carga is not null)
         {
             <div class="banner banner-ok" style="margin-bottom: 12px"><MudIcon Icon="@Icons.Material.Outlined.DirectionsBoat" />
-                <span>Carga de puerto @Carga.Contenedor · @Carga.Producto@(Carga.Buque is { } b ? $" · buque {b}" : "")@(Carga.PedidoYpf is { } p ? $" · pedido {p}" : ""). Completá semi, tractor y chofer.</span></div>
+                <span>Carga de puerto @Carga.Contenedor · @Carga.Producto@(Carga.Buque is { } b ? $" · buque {b}" : "")@(Carga.PedidoYpf is { } p ? $" · pedido {p}" : ""). Completá tractor, semi y chofer.</span></div>
         }
         <MudGrid Spacing="2">
             <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="_v.CartaPorte" Label="Carta de porte" Variant="Variant.Outlined" Required="true" AutoFocus="true" /></MudItem>
             <MudItem xs="12" sm="6">
                 <Combo TValue="int" Value="_v.OrigenId" ValueChanged="CambioOrigen" Label="Puerto de origen" Items="@(_lugares.Where(l => l.EsPuerto).Select(l => new ComboItem<int>(l.Id, l.Nombre)))" />
             </MudItem>
-            <MudItem xs="12" sm="6"><MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_pedido" Label="Fecha de pedido" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" /></MudItem>
-            <MudItem xs="12" sm="6"><MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_ingreso" Label="Ingreso a Exologística" HelperText="Define la tarifa y la estadía" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" /></MudItem>
-            <MudItem xs="12" sm="6">
-                <Combo TValue="int" @bind-Value="_v.SemiId" Label="Semi" Items="@(_semis.Select(s => new ComboItem<int>(s.Id, $"{s.Patente} · {s.Tipo}")))" />
-            </MudItem>
-            <MudItem xs="12" sm="6"><TractorInput @bind-Value="_v.Tractor" /></MudItem>
             <MudItem xs="12">
-                <Combo TValue="int?" @bind-Value="_v.ChoferId" Label="Chofer" Clearable="true" Items="@(_choferes.Select(c => new ComboItem<int?>(c.Id, c.Etiqueta)))" />
+                <Combo TValue="int" Value="_v.DestinoId" ValueChanged="CambioDestino" Label="Destino"
+                       HelperText="Exologística, o directo a una planta (CILE): en ese caso el isotanque sigue el ciclo como si se hubiera retirado de Exologística"
+                       Items="@(_lugares.Where(l => l.Id == _exologistica || l.EsPlantaDescarga).OrderBy(l => l.Id != _exologistica).Select(l => new ComboItem<int>(l.Id, l.Id == _exologistica ? l.Nombre : $"{l.Nombre} (directo a planta)")))" />
             </MudItem>
+            <MudItem xs="12" sm="6"><MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_pedido" Label="Fecha de pedido" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" /></MudItem>
+            <MudItem xs="12" sm="6"><MudDatePicker Editable="true" Placeholder="dd/mm/aaaa" @bind-Date="_ingreso" Label="@(DirectoAPlanta ? $"Llegada a {NombreLugar(_v.DestinoId)}" : "Ingreso a Exologística")"
+                                                   HelperText="@(DirectoAPlanta ? "La estadía de la carta corre hasta que entre a YPF (paso \"Entró a YPF\")" : "Define la tarifa y la estadía")" Variant="Variant.Outlined" DateFormat="dd/MM/yyyy" /></MudItem>
+        </MudGrid>
+        @if (DirectoAPlanta)
+        {
+            <div class="banner banner-warn" style="margin-top: 12px"><MudIcon Icon="@Icons.Material.Outlined.PropaneTank" />
+                <span><strong>Directo a @NombreLugar(_v.DestinoId).</strong> Al guardar se abre el ciclo del isotanque con esta carta como retiro
+                    (@(string.IsNullOrWhiteSpace(_v.CartaPorte) ? "sin número" : $"Nº {_v.CartaPorte}")): sigue en Isotanques con Entró a YPF → Salió vacío → devolución.</span></div>
+        }
+
+        @if (EsTecplata && !DirectoAPlanta)
+        {
+            <div class="card pad" style="margin: 14px 0">
+                <MudSwitch T="bool" @bind-Value="_dividir" Color="Color.Primary" Label="Dividir el viaje en 2 tramos internos" />
+                <div class="muted small">La liquidación a YPF sigue siendo un único viaje TECPLATA → EXOLOGISTICA. Los dos tramos se guardan solo para identificar y contabilizar a cada chofer/equipo.</div>
+            </div>
+        }
+
+        @if (_dividir && EsTecplata && !DirectoAPlanta)
+        {
+            <div class="banner banner-ok" style="margin-bottom: 12px"><MudIcon Icon="@Icons.Material.Outlined.CallSplit" />
+                <span><b>Viaje dividido:</b> YPF se liquida por la ruta completa. Internamente quedan registrados dos viajes/tramos.</span></div>
+            <MudGrid Spacing="2">
+                <MudItem xs="12">
+                    <Combo TValue="int" @bind-Value="_puntoDivisionId" Label="Punto de cambio de chofer" Items="@(LugaresPunto.Select(l => new ComboItem<int>(l.Id, l.Nombre)))" />
+                </MudItem>
+                <MudItem xs="12"><MudText Typo="Typo.subtitle2">Tramo 1 · @NombreLugar(_v.OrigenId) → @NombreLugar(_puntoDivisionId)</MudText></MudItem>
+                <MudItem xs="12" sm="4"><TractorInput @bind-Value="_tractor1" /></MudItem>
+                <MudItem xs="12" sm="4"><Combo TValue="int" @bind-Value="_semi1" Label="Semi" Items="@(_semis.Select(s => new ComboItem<int>(s.Id, $"{s.Patente} · {s.Tipo}")))" /></MudItem>
+                <MudItem xs="12" sm="4"><Combo TValue="int?" @bind-Value="_chofer1" Label="Chofer" Clearable="true" Items="@(_choferes.Select(c => new ComboItem<int?>(c.Id, c.Etiqueta)))" /></MudItem>
+                <MudItem xs="12" sm="4"><MudNumericField T="int?" @bind-Value="_km1" Label="Km tramo 1" Variant="Variant.Outlined" Min="1" /></MudItem>
+
+                <MudItem xs="12"><MudText Typo="Typo.subtitle2">Tramo 2 · @NombreLugar(_puntoDivisionId) → @NombreLugar(_v.DestinoId)</MudText></MudItem>
+                <MudItem xs="12" sm="4"><TractorInput @bind-Value="_v.Tractor" /></MudItem>
+                <MudItem xs="12" sm="4"><Combo TValue="int" @bind-Value="_v.SemiId" Label="Semi" Items="@(_semis.Select(s => new ComboItem<int>(s.Id, $"{s.Patente} · {s.Tipo}")))" /></MudItem>
+                <MudItem xs="12" sm="4"><Combo TValue="int?" @bind-Value="_v.ChoferId" Label="Chofer" Clearable="true" Items="@(_choferes.Select(c => new ComboItem<int?>(c.Id, c.Etiqueta)))" /></MudItem>
+                <MudItem xs="12" sm="4"><MudNumericField T="int?" @bind-Value="_km2" Label="Km tramo 2" Variant="Variant.Outlined" Min="1" /></MudItem>
+            </MudGrid>
+        }
+        else
+        {
+            <MudGrid Spacing="2" Style="margin-top: 2px">
+                <MudItem xs="12" sm="6"><TractorInput @bind-Value="_v.Tractor" /></MudItem>
+                <MudItem xs="12" sm="6"><Combo TValue="int" @bind-Value="_v.SemiId" Label="Semi" Items="@(_semis.Select(s => new ComboItem<int>(s.Id, $"{s.Patente} · {s.Tipo}")))" /></MudItem>
+                <MudItem xs="12"><Combo TValue="int?" @bind-Value="_v.ChoferId" Label="Chofer" Clearable="true" Items="@(_choferes.Select(c => new ComboItem<int?>(c.Id, c.Etiqueta)))" /></MudItem>
+            </MudGrid>
+        }
+
+        <MudGrid Spacing="2" Style="margin-top: 2px">
             <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="_v.Isotanque" Label="Isotanque" Variant="Variant.Outlined" /></MudItem>
             <MudItem xs="12" sm="3"><MudTextField T="string" @bind-Value="_v.Denominacion" Label="Producto" Variant="Variant.Outlined" /></MudItem>
             <MudItem xs="12" sm="3"><MudTextField T="string" @bind-Value="_v.CileNro" Label="CILE Nº" Variant="Variant.Outlined" /></MudItem>
@@ -42,8 +90,8 @@
 
 @code {
     [CascadingParameter] private IMudDialogInstance Dialogo { get; set; } = default!;
-    /// <summary>Si viene, el viaje se precarga con los datos del Excel de YPF y al guardar la carga queda realizada.</summary>
     [Parameter] public CargaPuerto? Carga { get; set; }
+    private CartaSuelta? _cartaCarga;
     private readonly Viaje _v = new();
     private DateTime? _pedido = DateTime.Today, _ingreso = DateTime.Today;
     private List<Lugar> _lugares = [];
@@ -52,51 +100,73 @@
     private string? _error;
     private bool _guardando;
 
+    private bool _dividir;
+    private int _puntoDivisionId;
+    private string? _tractor1;
+    private int _semi1;
+    private int? _chofer1;
+    private int? _km1, _km2;
+
+    private int _exologistica;
+    private bool DirectoAPlanta => _v.DestinoId != _exologistica && _lugares.Any(l => l.Id == _v.DestinoId && l.EsPlantaDescarga);
+
+    private void CambioDestino(int id)
+    {
+        _v.DestinoId = id;
+        if (DirectoAPlanta) _dividir = false;
+        ElegirPuntoDivision();
+    }
+
+    private bool EsTecplata => Texto.Clave(NombreLugar(_v.OrigenId)).Replace(" ", "").Contains("TECPLATA");
+    private IEnumerable<Lugar> LugaresPunto => _lugares.Where(l => l.Id != _v.OrigenId && l.Id != _v.DestinoId);
+
     protected override async Task OnInitializedAsync()
     {
         _lugares = await Maestros.LugaresAsync(soloActivos: true);
         _semis = await Maestros.SemisAsync(soloActivos: true);
         _choferes = await Maestros.ChoferesAsync(soloActivos: true);
         _v.OrigenId = _lugares.FirstOrDefault(l => l.EsPuerto)?.Id ?? 0;
-        _v.DestinoId = _lugares.FirstOrDefault(l => l.Nombre == "EXOLOGISTICA")?.Id ?? 0;
+        _v.DestinoId = _exologistica = _lugares.FirstOrDefault(l => Texto.Clave(l.Nombre) == Texto.Clave("EXOLOGISTICA"))?.Id ?? 0;
+        ElegirPuntoDivision();
         if (Carga is not null)
         {
-            _v.CartaPorte = Carga.Identificador;
+            // Si G&T le hizo carta de porte, el viaje lleva ese número; si no (Carvet), el identificador de la carga.
+            _cartaCarga = await Cartas.SueltaDeCargaAsync(Carga.Id);
+            _v.CartaPorte = _cartaCarga?.Numero ?? Carga.Identificador;
+            // Si la carta de G&T se hizo directo a una planta (PUERTO BS AS → CILE), el viaje va ahí.
+            if (_cartaCarga is not null && _lugares.Any(l => l.Id == _cartaCarga.DestinoId && l.EsPlantaDescarga)) _v.DestinoId = _cartaCarga.DestinoId;
             _v.OrigenId = Carga.OrigenId ?? _v.OrigenId;
             _v.Isotanque = Carga.Contenedor;
             _v.Denominacion = Carga.Producto;
             _v.CileNro = Carga.InternoCile;
             AplicarDefecto();
+            ElegirPuntoDivision();
             var f = Carga.SalidaPuerto ?? Carga.Eta;
             if (f is { } d) { _pedido = d.ToDateTime(TimeOnly.MinValue); _ingreso = d.ToDateTime(TimeOnly.MinValue); }
         }
     }
 
-    // Chofer, tractor y semi de Carvet (Configuración › Cargas de puerto)
+    // Tractor, semi y chofer de Carvet (Configuración › Cargas de puerto)
     private int? ChoferDef => _choferes.FirstOrDefault(c => Texto.Clave(c.Nombre) == Texto.Clave(Settings.CargasPuerto.Chofer))?.Id;
     private string? TractorDef => string.IsNullOrWhiteSpace(Settings.CargasPuerto.Tractor) ? null : Patentes.Normalizar(Settings.CargasPuerto.Tractor);
     private int SemiDef => _semis.FirstOrDefault(s => s.Patente == Patentes.Normalizar(Settings.CargasPuerto.Semi))?.Id ?? 0;
 
-    /// <summary>
-    /// Las cargas de puerto las hace Carvet y se precargan sus datos, salvo en TECPLATA / DEFILAP (las hace G&T):
-    /// ahí quedan vacíos. Si se cambia el puerto, se ponen o se sacan, sin pisar lo que se haya elegido a mano.
-    /// </summary>
     private void AplicarDefecto()
     {
         if (Carga is null) return;
         var origen = _lugares.FirstOrDefault(l => l.Id == _v.OrigenId)?.Nombre;
-        var terminal = _v.OrigenId == Carga.OrigenId ? Carga.Terminal : null;   // la terminal del Excel vale si no se cambió el puerto
+        var terminal = _v.OrigenId == Carga.OrigenId ? Carga.Terminal : null;
         if (Settings.CargasPuerto.Precarga(origen, terminal))
         {
-            _v.ChoferId ??= ChoferDef;
             _v.Tractor ??= TractorDef;
             if (_v.SemiId == 0) _v.SemiId = SemiDef;
+            _v.ChoferId ??= ChoferDef;
         }
         else
         {
-            if (_v.ChoferId == ChoferDef) _v.ChoferId = null;
             if (_v.Tractor == TractorDef) _v.Tractor = null;
             if (_v.SemiId == SemiDef) _v.SemiId = 0;
+            if (_v.ChoferId == ChoferDef) _v.ChoferId = null;
         }
     }
 
@@ -104,21 +174,65 @@
     {
         _v.OrigenId = id;
         AplicarDefecto();
+        if (!EsTecplata) _dividir = false;
+        ElegirPuntoDivision();
     }
+
+    private void ElegirPuntoDivision()
+    {
+        if (_puntoDivisionId != 0 && LugaresPunto.Any(l => l.Id == _puntoDivisionId)) return;
+        _puntoDivisionId = LugaresPunto.FirstOrDefault(l => Texto.Clave(l.Nombre).Replace("&", "").Replace(" ", "").Contains("GYT"))?.Id
+            ?? LugaresPunto.FirstOrDefault(l => Texto.Clave(l.Nombre).Contains("BERISSO"))?.Id
+            ?? 0;
+    }
+
+    private string NombreLugar(int id) => _lugares.FirstOrDefault(l => l.Id == id)?.Nombre ?? "—";
 
     private async Task Guardar()
     {
         _error = null;
-        if (_v.DestinoId == 0) { _error = "No encuentro el lugar EXOLOGISTICA en Lugares."; return; }
+        if (_v.DestinoId == 0) { _error = "Elegí el destino (no encuentro EXOLOGISTICA en Lugares)."; return; }
         if (_v.OrigenId == 0 || _v.SemiId == 0) { _error = "Elegí el puerto y el semi."; return; }
         if (_pedido is null || _ingreso is null) { _error = "Completá las dos fechas."; return; }
+        if (DirectoAPlanta)
+        {
+            _guardando = true;
+            try
+            {
+                var (_, viajeId) = await Isotanques.IngresoDirectoAsync(new DatosIngresoDirecto(
+                    _v.CartaPorte, _v.OrigenId, _v.DestinoId, _v.Isotanque ?? "", _v.Denominacion, _v.CileNro, Carga?.PedidoYpf,
+                    DateOnly.FromDateTime(_pedido.Value), DateOnly.FromDateTime(_ingreso.Value), _v.SemiId, _v.Tractor, _v.ChoferId,
+                    SueltaId: _cartaCarga?.Id));
+                if (Carga is not null) await Cargas.MarcarRealizadaAsync(Carga.Id, viajeId);
+                Dialogo.Close(DialogResult.Ok(true));
+            }
+            catch (Exception ex) { _error = Errores.Mensaje(ex); }
+            finally { _guardando = false; }
+            return;
+        }
+        if (_dividir && EsTecplata)
+        {
+            if (_puntoDivisionId == 0) { _error = "Elegí el punto de cambio entre los dos tramos."; return; }
+            if (_semi1 == 0 || _v.SemiId == 0 || _chofer1 is null || _v.ChoferId is null || string.IsNullOrWhiteSpace(_tractor1) || string.IsNullOrWhiteSpace(_v.Tractor))
+            { _error = "Para dividir el viaje completá tractor, semi y chofer de los dos tramos."; return; }
+        }
         _v.FechaPedido = DateOnly.FromDateTime(_pedido.Value);
         _v.FechaSalidaYPF = DateOnly.FromDateTime(_ingreso.Value);
         _guardando = true;
         try
         {
-            var id = await Viajes.CrearAsync(_v);
+            IReadOnlyList<DatosTramoViaje>? tramos = null;
+            if (_dividir && EsTecplata)
+            {
+                tramos =
+                [
+                    new(1, _v.OrigenId, _puntoDivisionId, _tractor1, _semi1, _chofer1, _km1),
+                    new(2, _puntoDivisionId, _v.DestinoId, _v.Tractor, _v.SemiId, _v.ChoferId, _km2)
+                ];
+            }
+            var id = await Viajes.CrearAsync(_v, tramos);
             if (Carga is not null) await Cargas.MarcarRealizadaAsync(Carga.Id, id);
+            if (_cartaCarga is not null) await Cartas.VincularViajeAsync(_cartaCarga.Id, id);
             Dialogo.Close(DialogResult.Ok(true));
         }
         catch (Exception ex) { _error = Errores.Mensaje(ex); }

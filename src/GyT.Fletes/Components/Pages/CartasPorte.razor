@@ -11,6 +11,7 @@
 <PageHeader Crumb="Isotanques" Titulo="Cartas de porte"
             Subtitulo="Todas las cartas emitidas. Corregí un dato tocando el lápiz (se edita en la grilla). Las que se imprimieron a mano marcalas como ya impresas para que salgan de la cola.">
     <Acciones>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.AltRoute" OnClick="@(() => NuevaSuelta())">Viaje extraordinario</MudButton>
         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Print"
                    Disabled="@(_cartas is null || EnCola == 0)" OnClick="ImprimirCola">
             Imprimir cola (@EnCola)
@@ -34,7 +35,7 @@ else
 {
     <section class="grid4" aria-label="Resumen">
         <Kpi Etiqueta="Cartas emitidas" Valor="@_cartas.Count.ToString()" Icono="@Icons.Material.Outlined.Description" Tono="rojo"
-             Detalle="@($"{_cartas.Count(c => c.Retiro)} de retiro · {_cartas.Count(c => !c.Retiro)} de devolución")" />
+             Detalle="@($"{_cartas.Count(c => c.Retiro)} de retiro · {_cartas.Count(c => !c.Retiro && !c.EsSuelta)} de devolución · {_cartas.Count(c => c.EsSuelta)} sueltas")" />
         <Kpi Etiqueta="En cola de impresión" Valor="@EnCola.ToString()" Icono="@Icons.Material.Outlined.PendingActions"
              Tono="@(EnCola > 0 ? "amb" : "verde")" Detalle="Generadas y todavía sin imprimir" />
         <Kpi Etiqueta="Última emitida" Valor="@(_cartas.FirstOrDefault()?.Numero ?? "—")" Icono="@Icons.Material.Outlined.Tag" Tono="gris"
@@ -49,6 +50,7 @@ else
                 <MudToggleItem Value="@("todas")" Text="@($"Todas · {_cartas.Count}")" />
                 <MudToggleItem Value="@("retiro")" Text="Retiro" />
                 <MudToggleItem Value="@("devolucion")" Text="Devolución" />
+                <MudToggleItem Value="@("sueltas")" Text="@($"Extraordinarias y puerto · {_cartas.Count(c => c.EsSuelta)}")" />
                 <MudToggleItem Value="@("sinimprimir")" Text="@($"En cola · {EnCola}")" />
             </MudToggleGroup>
             <MudTextField T="string" @bind-Value="_buscar" Placeholder="Buscar número, isotanque, producto o CILE Nº" Immediate="true" Clearable="true"
@@ -114,18 +116,28 @@ else
                     <MudTd>
                         <span style="display: inline-flex; align-items: center; gap: 4px" @onclick:stopPropagation="true">
                             <span class="num" style="font-weight: 800">@context.Numero</span>
-                            <MudTooltip Text="Corregir en la grilla">
-                                <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="Corregir en la grilla" OnClick="@(() => EditarFila(context))" />
+                            <MudTooltip Text="@(context.EsSuelta ? "Corregir la carta" : "Corregir en la grilla")">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="Corregir"
+                                               OnClick="@(() => context.EsSuelta ? EditarSuelta(context) : EditarFila(context))" />
                             </MudTooltip>
                         </span>
                     </MudTd>
-                    <MudTd><span class="chip @(context.Retiro ? "chip-eventual" : "chip-warn")">@context.Tipo</span></MudTd>
+                    <MudTd><span class="chip @(context.EsSuelta ? "chip-error" : context.Retiro ? "chip-eventual" : "chip-warn")">@context.Tipo</span></MudTd>
                     <MudTd Class="num">@context.Fecha.ToString("dd/MM/yyyy")</MudTd>
                     <MudTd><span class="patente">@context.Isotanque</span></MudTd>
                     <MudTd>@context.Aditivo</MudTd>
                     <MudTd><span style="font-family: var(--mono); font-size: 12.5px">@context.Interno</span></MudTd>
-                    <MudTd>@context.Destino</MudTd>
-                    <MudTd><span class="small muted">@context.EstadoCiclo</span></MudTd>
+                    <MudTd>@(context.EsSuelta ? $"{context.Origen} → {context.Destino}" : context.Destino)</MudTd>
+                    <MudTd>
+                        @if (context.EsSuelta && context.EstadoCiclo.StartsWith("Falta"))
+                        {
+                            <span class="chip chip-warn">@context.EstadoCiclo</span>
+                        }
+                        else
+                        {
+                            <span class="small muted">@context.EstadoCiclo</span>
+                        }
+                    </MudTd>
                     <MudTd>
                         <span style="display: inline-flex; align-items: center; gap: 2px; white-space: nowrap" @onclick:stopPropagation="true">
                             @if (context.Impresa is { } fa && context.Impresiones == 0)
@@ -150,8 +162,23 @@ else
                                 {
                                     <MudMenuItem OnClick="@(() => VolverACola(context))">Volver a ponerla en la cola</MudMenuItem>
                                 }
-                                <MudMenuItem OnClick="@(() => EditarFila(context))">Corregir en la grilla</MudMenuItem>
-                                <MudMenuItem OnClick="@(() => Corregir(context))">Corregir todo el isotanque (fechas, lavadero…)</MudMenuItem>
+                                @if (context.EsSuelta)
+                                {
+                                    @if (context.EstadoCiclo.StartsWith("Falta"))
+                                    {
+                                        <MudMenuItem OnClick="@(() => CompletarSuelta(context))">Completar el viaje (volvió la carta)</MudMenuItem>
+                                    }
+                                    <MudMenuItem OnClick="@(() => EditarSuelta(context))">Corregir la carta</MudMenuItem>
+                                    @if (context.EstadoCiclo.StartsWith("Falta"))
+                                    {
+                                        <MudMenuItem OnClick="@(() => EliminarSuelta(context))">Eliminar la carta (no se hizo el viaje)</MudMenuItem>
+                                    }
+                                }
+                                else
+                                {
+                                    <MudMenuItem OnClick="@(() => EditarFila(context))">Corregir en la grilla</MudMenuItem>
+                                    <MudMenuItem OnClick="@(() => Corregir(context))">Corregir todo el isotanque (fechas, lavadero…)</MudMenuItem>
+                                }
                             </MudMenu>
                         </span>
                     </MudTd>
@@ -176,7 +203,8 @@ else
             IEnumerable<CartaEmitida> q = _filtro switch
             {
                 "retiro" => _cartas!.Where(c => c.Retiro),
-                "devolucion" => _cartas!.Where(c => !c.Retiro),
+                "devolucion" => _cartas!.Where(c => !c.Retiro && !c.EsSuelta),
+                "sueltas" => _cartas!.Where(c => c.EsSuelta),
                 "sinimprimir" => _cartas!.Where(c => c.Impresa is null),
                 _ => _cartas!
             };
@@ -226,6 +254,60 @@ else
             Snackbar.Add("Datos corregidos.", Severity.Success);
             await Recargar();
         }
+    }
+
+    // ---- Cartas sueltas: viajes extraordinarios y cargas de puerto ----
+    private async Task NuevaSuelta()
+    {
+        var dlg = await Dialogos.ShowAsync<CartaSueltaDialog>("Viaje extraordinario · carta de porte", new DialogParameters<CartaSueltaDialog>(),
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        if (await dlg.Result is { Canceled: false, Data: ResultadoCartaSuelta r }) await DespuesDeSuelta(r);
+    }
+
+    private async Task EditarSuelta(CartaEmitida c)
+    {
+        if (await Cartas.ObtenerSueltaAsync(c.SueltaId) is not { } carta) return;
+        var p = new DialogParameters<CartaSueltaDialog> { { x => x.Carta, carta } };
+        var dlg = await Dialogos.ShowAsync<CartaSueltaDialog>($"Corregir carta {c.Numero}", p, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        if (await dlg.Result is { Canceled: false })
+        {
+            Snackbar.Add("Carta corregida.", Severity.Success);
+            await Recargar();
+        }
+    }
+
+    private async Task DespuesDeSuelta(ResultadoCartaSuelta r)
+    {
+        if (r.Modo == ModoCarta.Imprimir) { Nav.NavigateTo($"carta/suelta/{r.Id}"); return; }
+        Snackbar.Add(r.Modo == ModoCarta.Cola ? "Carta generada y agregada a la cola de impresión." : "Carta registrada como ya impresa.", Severity.Success);
+        await Recargar();
+    }
+
+    private async Task CompletarSuelta(CartaEmitida c)
+    {
+        if (await Cartas.ObtenerSueltaAsync(c.SueltaId) is not { } carta) return;
+        var p = new DialogParameters<CompletarCartaSueltaDialog> { { x => x.Carta, carta } };
+        var dlg = await Dialogos.ShowAsync<CompletarCartaSueltaDialog>($"Completar viaje · carta {c.Numero}", p,
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        if (await dlg.Result is { Canceled: false })
+        {
+            Snackbar.Add("Viaje cargado: ya está en Pendientes para liquidar.", Severity.Success);
+            await Recargar();
+        }
+    }
+
+    private async Task EliminarSuelta(CartaEmitida c)
+    {
+        var ok = await Dialogos.ShowMessageBox("Eliminar carta", $"¿Eliminar la carta {c.Numero}? El número queda libre para usarlo de nuevo.",
+            yesText: "Eliminar", cancelText: "Cancelar");
+        if (ok != true) return;
+        try
+        {
+            await Cartas.EliminarSueltaAsync(c.SueltaId);
+            Snackbar.Add("Carta eliminada.", Severity.Success);
+            await Recargar();
+        }
+        catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
     }
 
     // ---- Edición en la grilla ----

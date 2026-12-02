@@ -3,7 +3,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace GyT.Fletes.Services;
 
-public enum AccionCiclo { CartaRetiro, LlegoPlaya, EntroPlanta, SalioVacio, SolicitarDevolucion, ProgramarDevolucion, Devuelto }
+/// <summary>Pasos del ciclo. RechazadoLleno es un desvío (desde En planta): YPF lo rechaza lleno y se devuelve lleno al lavadero.</summary>
+public enum AccionCiclo { CartaRetiro, LlegoPlaya, EntroPlanta, SalioVacio, SolicitarDevolucion, ProgramarDevolucion, Devuelto, RechazadoLleno }
 
 /// <summary>Datos que puede pedir un paso del ciclo. Cada paso usa solo los que necesita.</summary>
 public class DatosPaso
@@ -13,6 +14,7 @@ public class DatosPaso
     public string? CartaPorte { get; set; }
     public int? LugarId { get; set; }        // lugar de retiro o de devolución
     public int? PlantaId { get; set; }
+    /// <summary>Semi de la carta (retiro / devolución) o semi con el que salió vacío de YPF (salida).</summary>
     public int? SemiId { get; set; }
     public int? ChoferId { get; set; }
     public string? Tractor { get; set; }
@@ -26,7 +28,30 @@ public class DatosPaso
 
 /// <summary>Una fila del pedido semanal de YPF (solo las columnas que usa el sistema).</summary>
 /// <param name="Calienta">Columna CALIENTA del mail (a veces viene y a veces no): null = no vino o vino vacía.</param>
+/// <summary>Patente y si es araña de YPF (para mostrar el semi en la grilla de isotanques).</summary>
+public record SemiCorto(string Patente, bool EsArana);
+
+/// <summary>Semis del ciclo: con el que entró (retiro), con el que salió vacío de YPF y el de la devolución.</summary>
+public record SemisCiclo(SemiCorto? Retiro, SemiCorto? Salida, SemiCorto? Devolucion);
+
+/// <summary>
+/// Un isotanque que va directo a la planta sin pasar por Exologística (por ejemplo, una carga de puerto PUERTO BS AS → CILE):
+/// el viaje hace de carta de retiro y el isotanque sigue el ciclo normal (entra a YPF, sale vacío, devolución).
+/// </summary>
+public record DatosIngresoDirecto(
+    string? CartaPorte, int OrigenId, int PlantaId, string Isotanque, string? Producto, string? Interno, string? Codigo,
+    DateOnly FechaPedido, DateOnly FechaLlegada, int SemiId, string? Tractor, int? ChoferId,
+    int? SueltaId = null, string? Observaciones = null);
+
 public record LineaPedido(DateOnly? FechaPedido, string? Codigo, string Producto, string Isotanque, string? Interno, bool? Calienta = null);
+
+public enum PasoHistorial { Pedido, Retiro, LlegoPlaya, EntroPlanta, SalioVacio, DevolucionPedida, DevolucionProgramada, Devuelto }
+
+/// <summary>Un paso del ciclo para el historial: si ya pasó, con su fecha y el detalle (carta, lugar, equipo).</summary>
+public record PasoIsotanque(PasoHistorial Paso, string Titulo, DateOnly? Fecha, string? Detalle, bool Hecho);
+
+/// <summary>Una vez que el isotanque pasó por G&amp;T, con todos sus pasos en orden.</summary>
+public record CicloHistorial(IsotanqueCiclo Ciclo, List<PasoIsotanque> Pasos);
 
 public record ResultadoPedido(int Nuevos, List<string> AditivosNuevos, List<string> Omitidos);
 
@@ -35,7 +60,7 @@ public record ResultadoPedido(int Nuevos, List<string> AditivosNuevos, List<stri
 /// A retirar (pedido semanal) → lleno en playa → en planta (CILE/DAPSA) → vacío en playa
 /// → devolución solicitada → devolución programada → devuelto.
 /// Cada carta de porte se imprime solo con lugar, fecha, isotanque y aditivo (sin semi ni chofer).
-/// El viaje se crea cuando vuelve la carta completada por tráfico (semi, tractor, chofer):
+/// El viaje se crea cuando vuelve la carta completada por tráfico (tractor, semi, chofer):
 /// el de retiro al llegar lleno a la playa y el de devolución al confirmar que se devolvió.
 /// </summary>
 public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoViajeService calculo, AppEvents eventos, AdjuntosService adjuntos)
@@ -64,12 +89,61 @@ public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoVi
     {
         await using var db = await dbf.CreateDbContextAsync();
         return await db.Ciclos.AsNoTracking().Include(c => c.Aditivo).Include(c => c.Planta).Include(c => c.LugarDevolucion)
-            .Where(c => c.Estado == EstadosIsotanque.Devuelto && c.FechaDevuelto >= desde && c.FechaDevuelto <= hasta)
+            .Where(c => c.Estado == EstadosIsotanque.Devuelto && !c.DevolucionLleno && c.FechaDevuelto >= desde && c.FechaDevuelto <= hasta)
             .OrderBy(c => c.FechaDevuelto).ThenBy(c => c.Isotanque)
             .ToListAsync();
     }
 
+    /// <summary>El semi del viaje de retiro: con ese entró a YPF. Es el que se propone como semi de salida.</summary>
+    public async Task<(int SemiId, bool EsArana)?> SemiDelRetiroAsync(int cicloId)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        var idRetiro = await db.Ciclos.Where(c => c.Id == cicloId).Select(c => c.ViajeRetiroId).FirstOrDefaultAsync();
+        if (idRetiro is null) return null;
+        var semi = await db.Viajes.Where(v => v.Id == idRetiro).Select(v => new { v.SemiId, v.Semi!.EsAranaYPF }).FirstOrDefaultAsync();
+        return semi is null ? null : (semi.SemiId, semi.EsAranaYPF);
+    }
+
+    /// <summary>
+    /// El semi con el que salió vacío de YPF: el que se indicó al registrar la salida o, si no, el del retiro.
+    /// Define la estadía de la devolución y es el que se propone en la carta de devolución.
+    /// </summary>
+    public async Task<(int SemiId, bool EsArana)?> SemiDeSalidaAsync(int cicloId)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        var c = await db.Ciclos.AsNoTracking().FirstOrDefaultAsync(x => x.Id == cicloId);
+        if (c is null) return null;
+        var semiId = (await CalculoViajeService.SemiDeSalidaAsync(db, [c])).GetValueOrDefault(c.Id);
+        if (semiId is null) return null;
+        var esArana = await db.Semis.Where(x => x.Id == semiId).Select(x => x.EsAranaYPF).FirstOrDefaultAsync();
+        return (semiId.Value, esArana);
+    }
+
+    /// <summary>
+    /// Semis de cada isotanque para la grilla: retiro (entró a YPF), salida (salió vacío; si no se indicó, el del retiro)
+    /// y devolución.
+    /// </summary>
+    public async Task<Dictionary<int, SemisCiclo>> SemisAsync(IEnumerable<IsotanqueCiclo> ciclos)
+    {
+        var lista = ciclos.ToList();
+        await using var db = await dbf.CreateDbContextAsync();
+        var idsViajes = lista.SelectMany(c => new[] { c.ViajeRetiroId, c.ViajeDevolucionId }).OfType<int>().Distinct().ToList();
+        var semiDeViaje = (await db.Viajes.AsNoTracking().Where(v => idsViajes.Contains(v.Id)).Select(v => new { v.Id, v.SemiId }).ToListAsync())
+            .ToDictionary(v => v.Id, v => v.SemiId);
+        var idsSemis = semiDeViaje.Values.Concat(lista.Select(c => c.SemiSalidaId).OfType<int>()).Distinct().ToList();
+        var semis = (await db.Semis.AsNoTracking().Where(x => idsSemis.Contains(x.Id)).Select(x => new { x.Id, x.Patente, x.EsAranaYPF }).ToListAsync())
+            .ToDictionary(x => x.Id, x => new SemiCorto(x.Patente, x.EsAranaYPF));
+        SemiCorto? DeViaje(int? viajeId) => viajeId is { } i && semiDeViaje.TryGetValue(i, out var s) ? semis.GetValueOrDefault(s) : null;
+        return lista.ToDictionary(c => c.Id, c =>
+        {
+            var retiro = DeViaje(c.ViajeRetiroId);
+            var salida = c.SemiSalidaId is { } ss ? semis.GetValueOrDefault(ss) : c.FechaSalidaVacio is not null ? retiro : null;
+            return new SemisCiclo(retiro, salida, DeViaje(c.ViajeDevolucionId));
+        });
+    }
+
     /// <summary>Guarda el Nº de reporte del lavadero. No toca importes, así que se puede cambiar aunque la carta esté liquidada.</summary>
+
     public async Task GuardarReporteLavaderoAsync(int cicloId, string? numero)
     {
         await using var db = await dbf.CreateDbContextAsync();
@@ -86,8 +160,147 @@ public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoVi
     {
         var iso = Normalizar(isotanque);
         await using var db = await dbf.CreateDbContextAsync();
-        return await db.Ciclos.AsNoTracking().Include(c => c.Aditivo).Include(c => c.Planta).Include(c => c.LugarDevolucion)
+        return await db.Ciclos.AsNoTracking().Include(c => c.Aditivo).Include(c => c.Planta).Include(c => c.LugarDevolucion).Include(c => c.SemiSalida)
             .Where(c => c.Isotanque == iso).OrderByDescending(c => c.FechaPedido).ToListAsync();
+    }
+
+    /// <summary>
+    /// Historial con el detalle de cada paso: pedido, retiro (carta y equipo), llegada a la playa, entrada y salida de YPF,
+    /// pedido, programación y devolución. Lo más nuevo primero.
+    /// </summary>
+    public async Task<List<CicloHistorial>> HistorialDetalleAsync(string isotanque)
+    {
+        var ciclos = await HistorialAsync(isotanque);
+        await using var db = await dbf.CreateDbContextAsync();
+        var lugares = await db.Lugares.AsNoTracking().ToDictionaryAsync(l => l.Id, l => l.Nombre);
+        var idsViajes = ciclos.SelectMany(c => new[] { c.ViajeRetiroId, c.ViajeDevolucionId }).OfType<int>().ToList();
+        var viajes = await db.Viajes.AsNoTracking().Include(v => v.Semi).Where(v => idsViajes.Contains(v.Id)).ToDictionaryAsync(v => v.Id);
+        return ciclos.Select(c => new CicloHistorial(c, PasosDe(c, lugares, viajes))).ToList();
+    }
+
+    private static List<PasoIsotanque> PasosDe(IsotanqueCiclo c, Dictionary<int, string> lugares, Dictionary<int, Viaje> viajes)
+    {
+        string? Lugar(int? id) => id is { } i ? lugares.GetValueOrDefault(i) : null;
+        static string? Unir(params string?[] partes) =>
+            string.Join(" · ", partes.Where(p => !string.IsNullOrWhiteSpace(p))) is { Length: > 0 } t ? t : null;
+        string? Equipo(int? viajeId) => viajeId is { } i && viajes.TryGetValue(i, out var v)
+            ? Unir(v.Tractor is { } t ? $"tractor {t}" : null, v.Semi is { } s ? $"semi {s.Patente}{(s.EsAranaYPF ? " (araña YPF)" : "")}" : null, v.Chofer)
+            : null;
+
+        var cartaRetiro = c.CartaPorteRetiro is { } cr ? $"carta Nº {cr}" : null;
+        var cartaDevolucion = c.CartaPorteDevolucion is { } cd ? $"carta Nº {cd}" : null;
+        var diasEnYpf = c.FechaIngresoPlanta is { } e && c.FechaSalidaVacio is { } s ? s.DayNumber - e.DayNumber : (int?)null;
+        var diasVacio = c.FechaSalidaVacio is { } sv && c.FechaDevuelto is { } dv ? dv.DayNumber - sv.DayNumber : (int?)null;
+        // Semi con el que salió vacío (si no se indicó, el del retiro): define la estadía de la devolución.
+        var semiSalida = c.FechaSalidaVacio is null ? null
+            : c.SemiSalida ?? (c.ViajeRetiroId is { } vrs && viajes.TryGetValue(vrs, out var viajeRetiro) ? viajeRetiro.Semi : null);
+        string? EstadiaDevolucion() => diasVacio is not { } d2 ? null
+            : semiSalida?.EsAranaYPF == true ? $"{d2} días desde que salió de YPF, sin estadía (salió en araña de YPF)"
+            : semiSalida is not null ? $"{d2} días de estadía (salió en semi de G&T)"
+            : $"{d2} días desde que salió de YPF";
+
+        return
+        [
+            new(PasoHistorial.Pedido, c.CicloOrigenId is null ? "Pedido de YPF" : "Reingreso: vuelve lleno del lavadero", c.FechaPedido,
+                Unir(c.Interno is { } i ? $"CILE {i}" : null, c.CodigoYpf is { } cod ? $"código {cod}" : null,
+                     c.FechaEstimadaIngreso is { } fe ? $"ingreso estimado {fe:dd/MM}" : null), true),
+            new(PasoHistorial.Retiro, $"Retirado de {Lugar(c.LugarRetiroId) ?? "Exologística"}", c.FechaRetiro,
+                Unir(cartaRetiro, c.FechaLlegadaPlaya is null && cartaRetiro is not null ? "carta generada, falta que vuelva completa" : null, Equipo(c.ViajeRetiroId)),
+                c.FechaLlegadaPlaya is not null),
+            new(PasoHistorial.LlegoPlaya, "Llegó lleno a la playa", c.FechaLlegadaPlaya, null, c.FechaLlegadaPlaya is not null),
+            new(PasoHistorial.EntroPlanta, $"Entró a {Lugar(c.PlantaId) ?? "YPF"}", c.FechaIngresoPlanta,
+                c.FechaIngresoPlanta is { } ip ? Unir(ip > c.FechaPedido ? $"{ip.DayNumber - c.FechaPedido.DayNumber} días desde el pedido" : "sin demora desde el pedido") : null,
+                c.FechaIngresoPlanta is not null),
+            new(PasoHistorial.SalioVacio, c.DevolucionLleno ? "Rechazado por YPF: salió lleno" : "Salió vacío de YPF", c.FechaSalidaVacio,
+                Unir(c.HoraSalidaVacio is { } h ? $"a las {h:HH\\:mm}" : null,
+                     semiSalida is { } ss ? $"en semi {ss.Patente}{(ss.EsAranaYPF ? " (araña YPF)" : "")}" : null,
+                     diasEnYpf is { } d1 ? $"{d1} días en YPF" : null),
+                c.FechaSalidaVacio is not null),
+            new(PasoHistorial.DevolucionPedida, c.DevolucionLleno ? "Va lleno al lavadero" : "Devolución pedida", c.FechaSolicitudDevolucion,
+                c.FechaSolicitudDevolucion is { } sd && c.FechaSalidaVacio is { } sv2 && sd < sv2 ? "pedida antes de que salga vacío" : null,
+                c.FechaSolicitudDevolucion is not null),
+            new(PasoHistorial.DevolucionProgramada, "Devolución programada", c.FechaDevolucionProgramada,
+                Unir(Lugar(c.LugarDevolucionId) is { } ld ? $"a {ld}" : null, cartaDevolucion), c.FechaDevolucionProgramada is not null),
+            new(PasoHistorial.Devuelto, c.DevolucionLleno ? "Devuelto LLENO al lavadero" : "Devuelto", c.FechaDevuelto,
+                Unir(Lugar(c.LugarDevolucionId), Equipo(c.ViajeDevolucionId), EstadiaDevolucion(), c.ReporteLavadero is { } lav ? $"lavadero {lav}" : null),
+                c.FechaDevuelto is not null),
+        ];
+    }
+
+    /// <summary>¿El isotanque ya tiene un ciclo abierto (no devuelto)?</summary>
+    public async Task<bool> EnCursoAsync(string? isotanque)
+    {
+        var iso = Normalizar(isotanque);
+        if (iso.Length == 0) return false;
+        await using var db = await dbf.CreateDbContextAsync();
+        return await db.Ciclos.AnyAsync(c => c.Isotanque == iso && c.Estado != EstadosIsotanque.Devuelto);
+    }
+
+    /// <summary>
+    /// Ingreso directo a la planta (sin pasar por Exologística): abre el ciclo del isotanque con este viaje como carta de
+    /// retiro, ya hecho (queda "Lleno en playa": lo próximo es "Entró a YPF"). Si venía de una carta suelta (la carta de porte
+    /// que hizo G&amp;T, por ejemplo PUERTO BS AS → CILE), esa carta pasa a ser la de retiro del ciclo y deja de figurar suelta.
+    /// </summary>
+    public async Task<(int CicloId, int ViajeId)> IngresoDirectoAsync(DatosIngresoDirecto d)
+    {
+        var iso = Normalizar(d.Isotanque);
+        if (iso.Length == 0) throw new InvalidOperationException("Falta el isotanque.");
+        if (d.SemiId == 0) throw new InvalidOperationException("Elegí el semi.");
+        if (d.FechaLlegada < d.FechaPedido) throw new InvalidOperationException("La llegada no puede ser anterior al pedido.");
+        await using var db = await dbf.CreateDbContextAsync();
+        await using var tx = await db.Database.BeginTransactionAsync();
+        if (await db.Ciclos.AnyAsync(c => c.Isotanque == iso && c.Estado != EstadosIsotanque.Devuelto))
+            throw new InvalidOperationException($"El isotanque {iso} ya tiene un ciclo abierto: registrá los pasos desde Isotanques.");
+
+        var numero = d.CartaPorte;
+        DateTime? impresa = DateTime.Now;
+        var impresiones = 0;
+        if (d.SueltaId is { } sid)
+        {
+            var suelta = await db.CartasSueltas.FirstAsync(x => x.Id == sid);
+            if (suelta.ViajeId is not null) throw new InvalidOperationException($"La carta {suelta.Numero} ya tiene el viaje cargado.");
+            numero = suelta.Numero;
+            impresa = suelta.Impresa;
+            impresiones = suelta.Impresiones;
+            db.CartasSueltas.Remove(suelta);
+            await db.SaveChangesAsync();
+        }
+
+        var nombre = Texto.NombreLugar(d.Producto) is { Length: > 0 } prod ? prod : "SIN INFORMAR";
+        var aditivo = (await db.Aditivos.ToListAsync()).FirstOrDefault(a => Texto.Clave(a.Nombre) == Texto.Clave(nombre));
+        if (aditivo is null)
+        {
+            aditivo = new Aditivo { Nombre = nombre };
+            db.Aditivos.Add(aditivo);
+            await db.SaveChangesAsync();
+        }
+        var origen = await db.Lugares.AsNoTracking().FirstAsync(l => l.Id == d.OrigenId);
+        var c = new IsotanqueCiclo
+        {
+            Isotanque = iso, AditivoId = aditivo.Id, Aditivo = aditivo, FechaPedido = d.FechaPedido,
+            CodigoYpf = Texto.Limpio(d.Codigo), Interno = Texto.Limpio(d.Interno)?.ToUpperInvariant(),
+            Estado = EstadosIsotanque.ARetirar, Observaciones = d.Observaciones ?? $"Directo desde {origen.Nombre} (sin pasar por Exologística)"
+        };
+        db.Ciclos.Add(c);
+        await db.SaveChangesAsync();
+
+        c.CartaPorteRetiro = await CartaLibreAsync(db, numero, c.Id);
+        c.ImpresaRetiro = impresa;
+        c.ImpresionesRetiro = impresiones;
+        c.FechaRetiro = d.FechaPedido;
+        c.LugarRetiroId = d.OrigenId;
+        c.PlantaId = d.PlantaId;
+        c.FechaLlegadaPlaya = d.FechaLlegada;
+        c.Estado = EstadosIsotanque.LlenoPlaya;
+        var vr = await NuevoViajeAsync(db, c, RolesViaje.Retiro, new DatosPaso { SemiId = d.SemiId, Tractor = d.Tractor, ChoferId = d.ChoferId },
+            origenId: d.OrigenId, destinoId: d.PlantaId, fechaPedido: d.FechaPedido, fechaCarga: d.FechaLlegada);   // provisoria: la entrada a YPF la cierra
+        vr.Observaciones = $"Directo {origen.Nombre} → planta: hace de carta de retiro del isotanque";
+        c.ViajeRetiroId = vr.Id;
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        await calculo.RecalcularPendientesAsync();
+        eventos.NotificarCambios();
+        return (c.Id, vr.Id);
     }
 
     /// <summary>Carga el pedido semanal del mail de YPF. Los aditivos que no existen se dan de alta (después se marcan peligrosa / calienta).</summary>
@@ -156,6 +369,7 @@ public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoVi
         AccionCiclo.SolicitarDevolucion => "Pedí la devolución",
         AccionCiclo.ProgramarDevolucion => "Carta de porte de devolución",
         AccionCiclo.Devuelto => "Devuelto (volvió la carta)",
+        AccionCiclo.RechazadoLleno => "Rechazado lleno (va al lavadero)",
         _ => a.ToString()
     };
 
@@ -189,7 +403,8 @@ public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoVi
 
     private async Task AplicarAsync(FletesDbContext db, IsotanqueCiclo c, AccionCiclo accion, DatosPaso d)
     {
-        if (ProximaAccion(c) != accion) throw new InvalidOperationException("El isotanque cambió de estado mientras tanto. Actualizá la pantalla.");
+        var permitido = accion == AccionCiclo.RechazadoLleno ? c.Estado == EstadosIsotanque.EnPlanta : ProximaAccion(c) == accion;
+        if (!permitido) throw new InvalidOperationException("El isotanque cambió de estado mientras tanto. Actualizá la pantalla.");
 
         void FechaNoAnterior(DateOnly? previa, string que)
         {
@@ -205,6 +420,8 @@ public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoVi
                 c.FechaRetiro = d.Fecha;
                 c.LugarRetiroId = d.LugarId;
                 c.PlantaId = d.PlantaId;
+                // Reingreso desde el lavadero: no hay pedido del mail; la estadía corre desde la carta (se corrige en Corregir datos).
+                if (c.CicloOrigenId is not null) c.FechaPedido = d.Fecha;
                 break;
 
             case AccionCiclo.LlegoPlaya:
@@ -218,6 +435,7 @@ public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoVi
                 var vr = await NuevoViajeAsync(db, c, RolesViaje.Retiro, d, origenId: c.LugarRetiroId!.Value, destinoId: c.PlantaId!.Value,
                     fechaPedido: c.FechaPedido, fechaCarga: d.Fecha);   // provisoria: se reemplaza por la entrada a YPF
                 c.ViajeRetiroId = vr.Id;
+                if (c.CicloOrigenId is not null) vr.Observaciones = "Reingreso: retiro lleno desde el lavadero (YPF lo había rechazado)";
                 break;
 
             case AccionCiclo.EntroPlanta:
@@ -238,13 +456,30 @@ public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoVi
                 if (d.Hora is null) throw new InvalidOperationException("Cargá la hora de salida: define la estadía de 14 hs.");
                 c.FechaSalidaVacio = d.Fecha;
                 c.HoraSalidaVacio = d.Hora;
+                c.SemiSalidaId = d.SemiId;   // null = el del retiro
                 c.Estado = EstadosIsotanque.VacioPlaya;
                 await db.Viajes.Where(v => v.Id == c.ViajeRetiroId && v.LiquidacionId == null)
                     .ExecuteUpdateAsync(s => s.SetProperty(v => v.HoraSalida, d.Hora));
                 break;
 
+            case AccionCiclo.RechazadoLleno:
+                // YPF lo devuelve lleno (pierde, etc.): sale de YPF lleno y va al lavadero. La carta de retiro se cierra acá
+                // (estadía pedido → entrada a YPF, sin 14 hs) y sigue como una devolución, pero LLENO y al lavadero.
+                Exigir(d.LugarId, "el lavadero");
+                FechaNoAnterior(c.FechaIngresoPlanta, "la entrada a YPF");
+                c.DevolucionLleno = true;
+                c.FechaSalidaVacio = d.Fecha;
+                c.HoraSalidaVacio = null;
+                c.SemiSalidaId = d.SemiId;
+                c.FechaSolicitudDevolucion = d.Fecha;
+                c.LugarDevolucionId = d.LugarId;
+                c.Estado = EstadosIsotanque.DevolucionSolicitada;
+                break;
+
             case AccionCiclo.SolicitarDevolucion:
-                FechaNoAnterior(c.FechaSalidaVacio, "la salida vacío");
+                // Se puede pedir antes de que salga vacío (ya saben cuándo va a salir): la estadía de la devolución corre
+                // de la salida vacío a la devolución real, el pedido no la cambia. Solo no puede ser antes de entrar a YPF.
+                FechaNoAnterior(c.FechaIngresoPlanta, "la entrada a YPF");
                 c.FechaSolicitudDevolucion = d.Fecha;
                 c.Estado = EstadosIsotanque.DevolucionSolicitada;
                 break;
@@ -270,6 +505,18 @@ public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoVi
                     fechaPedido: c.FechaSalidaVacio!.Value, fechaCarga: d.Fecha);
                 vd.ReporteLavadero = c.ReporteLavadero;   // el viaje de devolución lleva el mismo Nº (como en el Excel)
                 c.ViajeDevolucionId = vd.Id;
+                if (c.DevolucionLleno)
+                {
+                    vd.Observaciones = "Devolución LLENO al lavadero (YPF lo rechazó)";
+                    // Queda abierto el reingreso: retiro lleno desde el lavadero, que después sigue el ciclo normal.
+                    db.Ciclos.Add(new IsotanqueCiclo
+                    {
+                        Isotanque = c.Isotanque, AditivoId = c.AditivoId, CodigoYpf = c.CodigoYpf, Interno = c.Interno,
+                        FechaPedido = d.Fecha, LugarRetiroId = c.LugarDevolucionId, PlantaId = c.PlantaId,
+                        Estado = EstadosIsotanque.ARetirar, CicloOrigenId = c.Id,
+                        Observaciones = "Reingreso: vuelve lleno del lavadero"
+                    });
+                }
                 break;
         }
 
@@ -337,14 +584,25 @@ public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoVi
                 c.FechaIngresoPlanta = null; c.Estado = EstadosIsotanque.LlenoPlaya; break;
             case EstadosIsotanque.VacioPlaya:
                 await Revertir(c.ViajeRetiroId, v => v.HoraSalida = null);
-                c.FechaSalidaVacio = null; c.HoraSalidaVacio = null; c.Estado = EstadosIsotanque.EnPlanta; break;
+                c.FechaSalidaVacio = null; c.HoraSalidaVacio = null; c.SemiSalidaId = null; c.Estado = EstadosIsotanque.EnPlanta; break;
+            case EstadosIsotanque.DevolucionSolicitada when c.DevolucionLleno:
+                // Deshace el rechazo: vuelve a En planta.
+                c.FechaSolicitudDevolucion = null; c.FechaSalidaVacio = null; c.HoraSalidaVacio = null; c.SemiSalidaId = null;
+                c.LugarDevolucionId = null; c.DevolucionLleno = false; c.Estado = EstadosIsotanque.EnPlanta; break;
             case EstadosIsotanque.DevolucionSolicitada:
                 c.FechaSolicitudDevolucion = null; c.Estado = EstadosIsotanque.VacioPlaya; break;
             case EstadosIsotanque.DevolucionProgramada:
-                c.CartaPorteDevolucion = null; c.LugarDevolucionId = null; c.FechaDevolucionProgramada = null;
+                c.CartaPorteDevolucion = null; c.FechaDevolucionProgramada = null;
+                if (!c.DevolucionLleno) c.LugarDevolucionId = null;   // en la devolución lleno queda el lavadero elegido
                 c.Estado = EstadosIsotanque.DevolucionSolicitada;
                 break;
             case EstadosIsotanque.Devuelto:
+                if (c.DevolucionLleno && await db.Ciclos.FirstOrDefaultAsync(x => x.CicloOrigenId == c.Id) is { } reingreso)
+                {
+                    if (reingreso.CartaPorteRetiro is not null)
+                        throw new InvalidOperationException("El reingreso desde el lavadero ya tiene carta de retiro: deshacé primero ese isotanque.");
+                    db.Ciclos.Remove(reingreso);
+                }
                 await BorrarViaje(c.ViajeDevolucionId);
                 c.ViajeDevolucionId = null; c.FechaDevuelto = null; c.Estado = EstadosIsotanque.DevolucionProgramada; break;
             default:
@@ -547,7 +805,8 @@ public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoVi
         if (c.CartaPorteDevolucion is not null && cartaDevolucion is null) throw new InvalidOperationException("La carta de devolución no puede quedar vacía (para sacarla usá \"Deshacer el último paso\").");
         if (cartaRetiro is not null && cartaRetiro == cartaDevolucion) throw new InvalidOperationException("La carta de retiro y la de devolución no pueden tener el mismo número.");
 
-        // Fechas en orden: retiro ≤ llegada a playa ≤ entrada a YPF ≤ salida vacío ≤ pedido de devolución / devolución
+        // Fechas en orden: retiro ≤ llegada a playa ≤ entrada a YPF ≤ salida vacío ≤ devolución.
+        // El pedido de devolución solo tiene que ser posterior a la entrada a YPF (se pide anticipado).
         void Orden(DateOnly? antes, string nombreAntes, DateOnly? despues, string nombreDespues)
         {
             if (antes is { } a && despues is { } b && b < a)
@@ -556,7 +815,7 @@ public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoVi
         Orden(datos.FechaRetiro, "el retiro", datos.FechaLlegadaPlaya, "La llegada a la playa");
         Orden(datos.FechaLlegadaPlaya, "la llegada a la playa", datos.FechaIngresoPlanta, "La entrada a YPF");
         Orden(datos.FechaIngresoPlanta, "la entrada a YPF", datos.FechaSalidaVacio, "La salida vacío");
-        Orden(datos.FechaSalidaVacio, "la salida vacío", datos.FechaSolicitudDevolucion, "El pedido de devolución");
+        Orden(datos.FechaIngresoPlanta, "la entrada a YPF", datos.FechaSolicitudDevolucion, "El pedido de devolución");   // puede ser anticipado
         Orden(datos.FechaSalidaVacio, "la salida vacío", datos.FechaDevolucionProgramada, "La fecha de devolución");
         Orden(datos.FechaSalidaVacio, "la salida vacío", datos.FechaDevuelto, "La devolución");
 
@@ -581,6 +840,8 @@ public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoVi
         {
             c.FechaSalidaVacio = datos.FechaSalidaVacio ?? c.FechaSalidaVacio;
             c.HoraSalidaVacio = datos.HoraSalidaVacio ?? c.HoraSalidaVacio;
+            // El semi de salida define la estadía de la devolución: no se toca si la devolución ya está liquidada.
+            if (vd?.LiquidacionId is null) c.SemiSalidaId = datos.SemiSalidaId;
         }
         if (c.FechaSolicitudDevolucion is not null) c.FechaSolicitudDevolucion = datos.FechaSolicitudDevolucion ?? c.FechaSolicitudDevolucion;
         if (c.CartaPorteDevolucion is not null)
@@ -589,7 +850,10 @@ public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoVi
             c.LugarDevolucionId = datos.LugarDevolucionId ?? c.LugarDevolucionId;
             c.FechaDevolucionProgramada = datos.FechaDevolucionProgramada ?? c.FechaDevolucionProgramada;
         }
-        if (c.FechaDevuelto is not null) c.FechaDevuelto = datos.FechaDevuelto ?? c.FechaDevuelto;
+        if (c.FechaDevuelto is not null)
+        {
+            c.FechaDevuelto = datos.FechaDevuelto ?? c.FechaDevuelto;
+        }
 
         // Viajes sin liquidar: misma información que el isotanque
         var aditivo = await db.Aditivos.FirstAsync(a => a.Id == c.AditivoId);
@@ -669,6 +933,8 @@ public class IsotanquesService(IDbContextFactory<FletesDbContext> dbf, CalculoVi
         var otro = await db.Ciclos.Where(c => c.Id != cicloId && (c.CartaPorteRetiro == cp || c.CartaPorteDevolucion == cp))
             .Select(c => c.Isotanque).FirstOrDefaultAsync();
         if (otro is not null) throw new InvalidOperationException($"La carta de porte {cp} ya está asignada al isotanque {otro}.");
+        if (await db.CartasSueltas.AnyAsync(s => s.Numero == cp))
+            throw new InvalidOperationException($"La carta de porte {cp} ya está usada en una carta extraordinaria o de puerto.");
         return cp;
     }
 

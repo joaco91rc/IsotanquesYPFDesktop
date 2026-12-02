@@ -5,14 +5,14 @@ using GyT.Fletes.Data;
 namespace GyT.Fletes.Services;
 
 /// <summary>
-/// Template de carga de viajes, sin fórmulas. Trae listas desplegables con los semis y lugares dados de alta,
+/// Template de carga de viajes, sin fórmulas. Trae listas desplegables con tractores, semis y lugares dados de alta,
 /// así no se escriben patentes o destinos a mano.
 /// </summary>
 public class PlantillaService(IDbContextFactory<FletesDbContext> dbf)
 {
     public static readonly string[] Columnas =
     [
-        "FECHA PEDIDO", "FECHA SALIDA YPF", "HORA SALIDA", "CARTA DE PORTE", "SEMI", "TRACTOR", "CHOFER",
+        "FECHA PEDIDO", "FECHA SALIDA YPF", "HORA SALIDA", "CARTA DE PORTE", "TRACTOR", "SEMI", "CHOFER",
         "ORIGEN", "DESTINO", "KM", "ISOTANQUE", "DENOMINACION", "CILE Nº", "REPORTE LAVADERO", "OBSERVACIONES"
     ];
 
@@ -47,10 +47,10 @@ public class PlantillaService(IDbContextFactory<FletesDbContext> dbf)
         for (var i = 0; i < choferes.Count; i++) listas.Cell(i + 1, 3).Value = choferes[i];
         for (var i = 0; i < tractores.Count; i++) listas.Cell(i + 1, 4).Value = tractores[i];
 
-        if (semis.Count > 0)
-            ws.Range(2, 5, Filas, 5).CreateDataValidation().List(listas.Range(1, 1, semis.Count, 1), true);
         if (tractores.Count > 0)
-            ws.Range(2, 6, Filas, 6).CreateDataValidation().List(listas.Range(1, 4, tractores.Count, 4), true);
+            ws.Range(2, 5, Filas, 5).CreateDataValidation().List(listas.Range(1, 4, tractores.Count, 4), true);
+        if (semis.Count > 0)
+            ws.Range(2, 6, Filas, 6).CreateDataValidation().List(listas.Range(1, 1, semis.Count, 1), true);
         if (choferes.Count > 0)
             ws.Range(2, 7, Filas, 7).CreateDataValidation().List(listas.Range(1, 3, choferes.Count, 3), true);
         if (lugares.Count > 0)

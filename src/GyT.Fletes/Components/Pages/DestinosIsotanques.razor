@@ -1,0 +1,6 @@
+@page "/destinos"
+@inject MaestrosService Maestros
+
+<AbmGenerico TItem="DestinoIsotanque" Titulo="Destinos de isotanques" Singular="destino"
+             Subtitulo="A quién se le entrega el isotanque: va en el bloque Señor/es de la carta de porte. Se elige el lugar (la planta en el retiro, el lugar de devolución en la devolución); los lugares sin datos propios usan el destino por defecto (YPF S.A.)."
+             Cargar="@(() => Maestros.DestinosAsync())" Guardar="Maestros.GuardarDestinoAsync" />

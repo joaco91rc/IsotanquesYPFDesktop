@@ -41,28 +41,27 @@
     <h2 style="margin: 0; font-size: 17px; font-weight: 800">Carta de porte (remito preimpreso)</h2>
     @{ var c = Settings.CartaPorte; }
     <MudGrid Spacing="2">
-        <MudItem xs="12"><span class="muted small">Destinatario ("Señor/es") y datos fijos que se imprimen en todas las cartas.</span></MudItem>
-        <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="c.Senores" Label="Señor/es" Variant="Variant.Outlined" /></MudItem>
-        <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="c.Nombre" Label="Nombre" Variant="Variant.Outlined" /></MudItem>
-        <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="c.Cuit" Label="C.U.I.T." Variant="Variant.Outlined" /></MudItem>
-        <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="c.Domicilio" Label="Domicilio" Variant="Variant.Outlined" /></MudItem>
-        <MudItem xs="12" sm="3"><MudTextField T="string" @bind-Value="c.Localidad" Label="Localidad" Variant="Variant.Outlined" /></MudItem>
-        <MudItem xs="6" sm="3"><MudTextField T="string" @bind-Value="c.CodigoPostal" Label="C.P." Variant="Variant.Outlined" /></MudItem>
-        <MudItem xs="6" sm="3"><MudTextField T="string" @bind-Value="c.Provincia" Label="Provincia" Variant="Variant.Outlined" /></MudItem>
-        <MudItem xs="12" sm="3"><MudTextField T="string" @bind-Value="c.Telefono" Label="Teléfono" Variant="Variant.Outlined" /></MudItem>
-        <MudItem xs="12" sm="3"><MudTextField T="string" @bind-Value="c.CondicionIva" Label="Cond. I.V.A." Variant="Variant.Outlined" /></MudItem>
-        <MudItem xs="12" sm="3"><MudNumericField T="int" @bind-Value="c.Copias" Label="Copias por carta" Min="1" Max="6" Variant="Variant.Outlined" /></MudItem>
-        <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="c.TransportistaNombre" Label="Transportista (Nombre)" Variant="Variant.Outlined" /></MudItem>
-        <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="c.LugarCargaDevolucion" Label="Lugar de carga en las devoluciones" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12">
+            <div class="banner banner-ok" role="status">
+                <MudIcon Icon="@Icons.Material.Outlined.PinDrop" />
+                <span class="grow">El destinatario (Señor/es, domicilio, CUIT, IVA) sale del lugar donde se entrega el isotanque. Se carga en <a href="destinos">Maestros › Destinos</a>.</span>
+            </div>
+        </MudItem>
+        <MudItem xs="12" sm="4"><MudNumericField T="int" @bind-Value="c.Copias" Label="Copias por carta" Min="1" Max="6" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12" sm="8"><MudTextField T="string" @bind-Value="c.TransportistaNombre" Label="Transportista (Nombre)" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12"><MudTextField T="string" @bind-Value="c.LugarCargaDevolucion" Label="Lugar de carga en las devoluciones" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12"><span class="muted small">Aviso para el chofer en la carta de retiro: sale uno u otro según si el aditivo requiere calentamiento (se marca en Aditivos). Vacío = no se imprime.</span></MudItem>
+        <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="c.LeyendaDescargaEnElDia" Label="Si NO calienta (descarga en el día)" Variant="Variant.Outlined" Lines="2" /></MudItem>
+        <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="c.LeyendaCalienta" Label="Si calienta" Variant="Variant.Outlined" Lines="2" /></MudItem>
     </MudGrid>
         <h2 style="margin: 8px 0 0; font-size: 17px; font-weight: 800">Cargas de puerto (las hace un tercero)</h2>
     <MudGrid Spacing="2">
-        <MudItem xs="12"><span class="muted small">Se precargan al tocar "Completar viaje" (chofer de Carvet). Tienen que existir en Choferes, Tractores y Semis.</span></MudItem>
-        <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="Settings.CargasPuerto.Chofer" Label="Chofer" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12"><span class="muted small">Se precargan al tocar "Completar viaje" (chofer de Carvet). Tienen que existir en Tractores, Semis y Choferes.</span></MudItem>
         <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="Settings.CargasPuerto.Tractor" Label="Tractor (patente)" Variant="Variant.Outlined" /></MudItem>
         <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="Settings.CargasPuerto.Semi" Label="Semi (patente)" Variant="Variant.Outlined" /></MudItem>
+        <MudItem xs="12" sm="4"><MudTextField T="string" @bind-Value="Settings.CargasPuerto.Chofer" Label="Chofer" Variant="Variant.Outlined" /></MudItem>
         <MudItem xs="12"><MudTextField T="string" @bind-Value="Settings.CargasPuerto.TerminalesSinDefecto" Label="Terminales donde NO se precargan" Variant="Variant.Outlined"
-                                       HelperText="Separadas por coma. En estas terminales el viaje lo hace G&T: el chofer, tractor y semi quedan vacíos para elegirlos." /></MudItem>
+                                       HelperText="Separadas por coma. En estas terminales el viaje lo hace G&T: el tractor, semi y chofer quedan vacíos para elegirlos." /></MudItem>
     </MudGrid>
     <span class="muted small">El domicilio de Exologística, CILE y los lugares de devolución se carga en Lugares. La calibración se ajusta desde la pantalla de impresión.</span>
 </section>

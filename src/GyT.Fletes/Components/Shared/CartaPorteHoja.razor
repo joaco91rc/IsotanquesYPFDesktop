@@ -1,50 +1,70 @@
 @*
     Una hoja A4 con los datos variables, ubicados sobre el remito preimpreso de G&T (medidas en mm desde el borde de la hoja).
-    Las posiciones salen de la foto del formulario; el corrimiento de Configuración ajusta todo junto.
-    Semi, camión, chofer, fecha y hora del transporte quedan en blanco: los completa tráfico a mano.
+    Las posiciones salen de la foto del formulario. La calibración corre toda la hoja y, además, cada sección por separado:
+    fecha, datos del destinatario, cuerpo (isotanque) y pie (transportista).
+    Tractor, semi, chofer, fecha y hora del transporte quedan en blanco: los completa tráfico a mano.
 *@
 <div class="carta-pagina @(Guia ? "carta-con-guia" : "")">
-    <div class="carta-capa" style="transform: translate(@Mm(D.Config.CorrimientoXmm), @Mm(D.Config.CorrimientoYmm))">
+    <div class="carta-capa" style="transform: translate(@Mm(Cfg.CorrimientoXmm), @Mm(Cfg.CorrimientoYmm))">
         @if (Guia)
         {
             @* Referencias del formulario (solo en pantalla) para ver dónde cae cada dato *@
             <div class="carta-guia" style="left: 9mm; top: 18mm; width: 113mm; height: 37mm">G&amp;T · encabezado preimpreso</div>
-            <div class="carta-guia" style="left: 130mm; top: 18mm; width: 62mm; height: 37mm">REMITO Nº @D.Numero</div>
-            <div class="carta-guia" style="left: 15mm; top: 59mm; width: 179mm; height: 29mm">Señor/es · Lugar de carga</div>
-            <div class="carta-guia" style="left: 9mm; top: 91mm; width: 183mm; height: 93mm">Artículo · Descripción · Cantidad</div>
-            <div class="carta-guia" style="left: 7mm; top: 223mm; width: 199mm; height: 42mm">Datos del transportista</div>
+            <div class="carta-guia @ClaseGuia(SeccionCarta.Fecha)" style="left: 130mm; top: 18mm; width: 62mm; height: 37mm">REMITO Nº @D.Numero · fecha</div>
+            <div class="carta-guia @ClaseGuia(SeccionCarta.Datos)" style="left: 15mm; top: 59mm; width: 179mm; height: 29mm">Señor/es · Lugar de carga</div>
+            <div class="carta-guia @ClaseGuia(SeccionCarta.Cuerpo)" style="left: 9mm; top: 91mm; width: 183mm; height: 93mm">Artículo · Descripción · Cantidad</div>
+            <div class="carta-guia @ClaseGuia(SeccionCarta.Pie)" style="left: 7mm; top: 223mm; width: 199mm; height: 42mm">Datos del transportista</div>
         }
 
-        @foreach (var (x, valor) in new[] { (155.2, D.Fecha.ToString("dd")), (166.7, D.Fecha.ToString("MM")), (178.1, D.Fecha.ToString("yy")) })
-        {
-            <span class="carta-campo carta-centro carta-fecha" style="left: @Mm(x - 5); top: @Mm(36.6 - 2.2); width: 10mm">@valor</span>
-        }
+        <div class="carta-seccion @Clase(SeccionCarta.Fecha)" style="@Corrida(SeccionCarta.Fecha)">
+            @foreach (var (x, valor) in new[] { (155.2, D.Fecha.ToString("dd")), (166.7, D.Fecha.ToString("MM")), (178.1, D.Fecha.ToString("yy")) })
+            {
+                <span class="carta-campo carta-centro carta-fecha" style="left: @Mm(x - 5); top: @Mm(36.6 - 2.2); width: 10mm">@valor</span>
+            }
+        </div>
 
-        @Campo(49.2, 63.9, 62, Cfg.Senores)
-        @Campo(49.2, 68.0, 62, Cfg.Nombre)
-        @Campo(49.2, 72.1, 62, Cfg.Domicilio)
-        @Campo(49.2, 76.0, 62, Cfg.Localidad)
-        @Campo(49.2, 79.8, 62, Cfg.Cuit)
-        @Campo(49.2, 84.2, 64, D.LugarCarga)
+        <div class="carta-seccion @Clase(SeccionCarta.Datos)" style="@Corrida(SeccionCarta.Datos)">
+            @Campo(49.2, 63.9, 62, Dest.Senores)
+            @Campo(49.2, 68.0, 62, Dest.Nombre)
+            @Campo(49.2, 72.1, 62, Dest.Domicilio)
+            @Campo(49.2, 76.0, 62, Dest.Localidad)
+            @Campo(49.2, 79.8, 62, Dest.Cuit)
+            @Campo(49.2, 84.2, 64, D.LugarCarga)
 
-        @Campo(144.8, 65.0, 50, Cfg.Telefono)
-        @Campo(144.8, 69.1, 50, Cfg.CodigoPostal)
-        @Campo(144.8, 72.7, 50, Cfg.Provincia)
-        @Campo(144.8, 80.9, 50, Cfg.CondicionIva)
+            @Campo(144.8, 65.0, 50, Dest.Telefono)
+            @Campo(144.8, 69.1, 50, Dest.CodigoPostal)
+            @Campo(144.8, 72.7, 50, Dest.Provincia)
+            @Campo(144.8, 80.9, 50, Dest.CondicionIva)
+        </div>
 
-        @* Renglones de la tabla cada 6,3 mm. Artículo = código de YPF; Descripción = producto, isotanque e interno. *@
-        <span class="carta-campo carta-centro" style="left: 11mm; top: @Mm(99.5 - 1.7); width: 38mm">@(D.Codigo ?? "ISOTANQUE")</span>
-        @Campo(53, 99.5, 120, $"{D.Aditivo} - ISOTANQUE {D.Isotanque}")
-        <span class="carta-campo carta-centro" style="left: 166mm; top: @Mm(99.5 - 1.7); width: 21mm">1</span>
-        @Campo(53, 105.8, 120, (D.Interno is { } i ? $"CILE Nº {i} - " : "") + (D.EsRetiro ? "ISOTANQUE LLENO" : "ISOTANQUE VACIO"))
-        @if (D.Peligrosa || D.Calienta)
-        {
-            @Campo(53, 112.1, 120, string.Join(" - ", new[] { D.Peligrosa ? "CARGA PELIGROSA" : null, D.Calienta ? "REQUIERE CALENTAMIENTO" : null }.Where(x => x != null)))
-        }
+        @*
+            Renglones de la tabla cada 6,3 mm (el primero en 99,5). Como en el remito que se hacía a mano:
+            1 Isotanque · 2 CILE Nº y lleno/vacío · 3 Producto · 4 carga peligrosa · 5 y 6 aviso para el chofer (calienta o no).
+            Artículo = código de YPF.
+        *@
+        <div class="carta-seccion @Clase(SeccionCarta.Cuerpo)" style="@Corrida(SeccionCarta.Cuerpo)">
+            <span class="carta-campo carta-centro" style="left: 11mm; top: @Mm(Renglon(1) - 1.7); width: 38mm">@(D.Codigo ?? "ISOTANQUE")</span>
+            @Campo(62, Renglon(1), 30, "Isotanque:")
+            @Campo(100, Renglon(1), 64, D.Isotanque)
+            <span class="carta-campo carta-centro" style="left: 166mm; top: @Mm(Renglon(1) - 1.7); width: 21mm">1</span>
+            @Campo(100, Renglon(2), 64, (D.Interno is { } i ? $"CILE Nº {i} - " : "") + (D.Lleno ? "LLENO" : "VACIO"))
+            @Campo(62, Renglon(3), 30, "Producto:")
+            @Campo(100, Renglon(3), 64, D.Aditivo)
+            @if (D.Peligrosa)
+            {
+                @Campo(100, Renglon(4), 64, "CARGA PELIGROSA")
+            }
+            @if (!string.IsNullOrWhiteSpace(D.Leyenda))
+            {
+                <span class="carta-campo carta-leyenda" style="left: 58mm; top: @Mm(Renglon(5) - 3.65); width: 104mm">@D.Leyenda</span>
+            }
+        </div>
 
-        @Campo(41, 233.9, 95, Cfg.TransportistaNombre)
-        @Campo(41, 252.2, 150, D.LugarEntrega)
-        @Campo(41, 256.6, 150, D.Titulo.ToUpperInvariant())
+        <div class="carta-seccion @Clase(SeccionCarta.Pie)" style="@Corrida(SeccionCarta.Pie)">
+            @Campo(41, 233.9, 95, Cfg.TransportistaNombre)
+            @Campo(41, 252.2, 150, D.LugarEntrega)
+            @Campo(41, 256.6, 150, D.Titulo.ToUpperInvariant())
+        </div>
     </div>
 </div>
 
@@ -52,10 +72,27 @@
     [Parameter, EditorRequired] public DatosCarta D { get; set; } = default!;
     /// <summary>En pantalla muestra recuadros de referencia del formulario. Al imprimir siempre va en false.</summary>
     [Parameter] public bool Guia { get; set; }
+    /// <summary>Sección que se está calibrando: en la vista previa se resalta y el resto queda atenuado.</summary>
+    [Parameter] public SeccionCarta? Resaltar { get; set; }
 
     private ConfigCartaPorte Cfg => D.Config;
 
+    /// <summary>Altura (mm) del renglón n de la tabla del remito.</summary>
+    private static double Renglon(int n) => 99.5 + (n - 1) * 6.3;
+    private DestinatarioCarta Dest => D.Destinatario;
+
     private static string Mm(double v) => v.ToString("0.##", CultureInfo.InvariantCulture) + "mm";
+
+    /// <summary>Ajuste propio de la sección, encima del corrimiento de toda la hoja.</summary>
+    private string Corrida(SeccionCarta s)
+    {
+        var (x, y) = Cfg.Propio(s);
+        return x == 0 && y == 0 ? "" : $"transform: translate({Mm(x)}, {Mm(y)})";
+    }
+
+    private bool Resaltando => Guia && Resaltar is { } r && r != SeccionCarta.Hoja;
+    private string Clase(SeccionCarta s) => !Resaltando ? "" : Resaltar == s ? "carta-sec-on" : "carta-sec-off";
+    private string ClaseGuia(SeccionCarta s) => Resaltando && Resaltar == s ? "on" : "";
 
     /// <summary>Texto apoyado sobre el renglón que pasa por (x, y) mm, recortado al ancho del renglón.</summary>
     private RenderFragment Campo(double x, double y, double ancho, string? texto) => __builder =>

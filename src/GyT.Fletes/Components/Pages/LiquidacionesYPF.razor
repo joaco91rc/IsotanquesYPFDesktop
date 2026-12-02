@@ -47,6 +47,9 @@
                     <MudTooltip Text="Exportar Excel para YPF">
                         <MudIconButton Icon="@Icons.Material.Outlined.Download" aria-label="Exportar" OnClick="@(() => Exportar(context))" />
                     </MudTooltip>
+                    <MudTooltip Text="Excel para el transportista (Carvet…), sin precios">
+                        <MudIconButton Icon="@Icons.Material.Outlined.LocalShipping" aria-label="Excel para el transportista" OnClick="@(() => ExcelTransportista(context))" />
+                    </MudTooltip>
                 }
                 @if (context.Estado == EstadosLiquidacion.Generada)
                 {
@@ -115,5 +118,12 @@
             _lista = await Liquidaciones.ListarAsync();
         }
         catch (Exception ex) { Snackbar.Add(Errores.Mensaje(ex), Severity.Error); }
+    }
+
+    private async Task ExcelTransportista(LiquidacionListado l)
+    {
+        var p = new DialogParameters<ExcelTransportistaDialog> { { x => x.Liquidacion, l } };
+        await Dialogos.ShowAsync<ExcelTransportistaDialog>($"Excel para el transportista · liquidación Nº {l.Numero}", p,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
     }
 }
